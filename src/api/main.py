@@ -30,7 +30,7 @@ from src.models.infer_and_detect import (
     fetch_weather_forecast_map,
     generate_72h_multi_step_forecast,
     predict_quantiles,
-    detect_structural_anomalies,
+    detect_structural_anomalies_detailed,
     fetch_live_or_baseline_history,
     MODEL_VERSION,
 )
@@ -486,7 +486,7 @@ def evaluate_anomaly(req: AnomalyCheckRequest) -> Dict[str, Any]:
         p10, p50, p90 = predict_quantiles(features_df, req.region, bundle, widened=widened)
         actual_demand = float(req.actual_demand_mw) if req.actual_demand_mw is not None else float(feature_row["demand_mw"])
 
-        scores, is_structural, trigger_b = detect_structural_anomalies(
+        scores, is_structural, trigger_b, trigger_a = detect_structural_anomalies_detailed(
             X=features_df,
             y_actual=np.array([actual_demand]),
             p10=p10,
@@ -511,6 +511,7 @@ def evaluate_anomaly(req: AnomalyCheckRequest) -> Dict[str, Any]:
         "predicted_p90_mw": round(float(p90[0]), 2),
         "widened": widened,
         "anomaly_score": round(float(scores[0]), 4),
+        "isolation_outlier": bool(trigger_a[0]),
         "is_structural": bool(is_structural[0]),
         "residual_breach": bool(trigger_b[0]),
         "top_shap_features": top_shap,

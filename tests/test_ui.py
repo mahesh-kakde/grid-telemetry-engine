@@ -282,3 +282,36 @@ def test_streamlit_404_page_title_and_layout():
     assert "This Page Went Off the Grid" in rendered
     assert ">Home</a>" in rendered
     assert "Return to Dashboard" not in rendered
+
+
+def test_sentinel_gates_html_reflects_isolation_outlier_without_residual_breach():
+    from src.ui.components import build_sentinel_gates_html
+
+    base_payload = {
+        "actual_demand_mw": 46000.0,
+        "predicted_p10_mw": 42000.0,
+        "predicted_p50_mw": 44500.0,
+        "predicted_p90_mw": 47000.0,
+        "anomaly_score": -0.562,
+        "residual_breach": False,
+        "is_structural": False,
+    }
+
+    # Gate 1 outlier without Gate 2 breach must show amber Outlier (never green Normal/Elevated)
+    gate1_only_html = build_sentinel_gates_html({**base_payload, "isolation_outlier": True})
+    assert "status-warn" in gate1_only_html
+    assert ">Outlier<" in gate1_only_html
+    assert "Elevated" not in gate1_only_html
+    assert ">Within Bounds<" in gate1_only_html
+    assert ">Normal<" in gate1_only_html
+
+    # Explicit non-outlier must show green Normal even when score < -0.54
+    nominal_html = build_sentinel_gates_html({**base_payload, "anomaly_score": -0.545, "isolation_outlier": False})
+    assert "status-warn" not in nominal_html
+    assert "Outlier" not in nominal_html
+    assert "Elevated" not in nominal_html
+
+    # Legacy cached payload without isolation_outlier preserves <= -0.57 warning fallback
+    legacy_outlier_html = build_sentinel_gates_html({**base_payload, "anomaly_score": -0.575})
+    assert "status-warn" in legacy_outlier_html
+    assert ">Outlier<" in legacy_outlier_html

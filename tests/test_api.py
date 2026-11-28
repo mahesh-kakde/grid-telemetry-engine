@@ -23,12 +23,22 @@ def test_rest_api_endpoints_and_cors():
         res_bad = client.post("/forecast", json={"region": "INVALID_REGION", "lookback_hours": 168})
         assert res_bad.status_code == 400
 
+        res_base = client.post(
+            "/anomalies",
+            json={"region": "ALL_INDIA", "actual_demand_mw": 118500.0},
+        )
+        assert res_base.status_code == 200
+        base_body = res_base.json()
+        assert base_body["isolation_outlier"] is False
+        assert base_body["is_structural"] is False
+
         res_norm = client.post(
             "/anomalies",
             json={"region": "ALL_INDIA", "actual_demand_mw": 145000.0},
         )
         assert res_norm.status_code == 200
         norm_body = res_norm.json()
+        assert isinstance(norm_body["isolation_outlier"], bool)
 
         res_shock = client.post(
             "/anomalies",
@@ -37,6 +47,7 @@ def test_rest_api_endpoints_and_cors():
         assert res_shock.status_code == 200
         shock_body = res_shock.json()
         assert shock_body["residual_breach"] is True
+        assert shock_body["isolation_outlier"] is True
         assert shock_body["is_structural"] is True
         assert len(shock_body["top_shap_features"]) == 3
         assert len(shock_body["anomaly_shap_features"]) == 3

@@ -128,7 +128,7 @@ def _build_anomaly_feature_matrix(
     return pd.DataFrame(anom_data, index=X.index)[anom_cols].astype(float)
 
 
-def detect_structural_anomalies(
+def detect_structural_anomalies_detailed(
     X: pd.DataFrame,
     y_actual: np.ndarray,
     p10: np.ndarray,
@@ -136,8 +136,8 @@ def detect_structural_anomalies(
     p90: np.ndarray,
     region: str,
     bundle: Optional[ModelArtifactsBundle] = None,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    # dual-trigger anomaly detection: observation-aware isolation forest + predictive iqr envelope breach
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Evaluates Gate 1 (Isolation Forest) and Gate 2 (1.5x IQR bounds) returning scores, consensus, breach, and outlier flags."""
     if bundle is None:
         bundle = ModelArtifactsBundle()
 
@@ -158,6 +158,28 @@ def detect_structural_anomalies(
 
     # verified structural anomaly requires both isolation outlier and predictive envelope breach
     is_structural = trigger_a & trigger_b
+    return iso_scores, is_structural, trigger_b, trigger_a
+
+
+def detect_structural_anomalies(
+    X: pd.DataFrame,
+    y_actual: np.ndarray,
+    p10: np.ndarray,
+    p50: np.ndarray,
+    p90: np.ndarray,
+    region: str,
+    bundle: Optional[ModelArtifactsBundle] = None,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    # dual-trigger anomaly detection: observation-aware isolation forest + predictive iqr envelope breach
+    iso_scores, is_structural, trigger_b, _ = detect_structural_anomalies_detailed(
+        X=X,
+        y_actual=y_actual,
+        p10=p10,
+        p50=p50,
+        p90=p90,
+        region=region,
+        bundle=bundle,
+    )
     return iso_scores, is_structural, trigger_b
 
 

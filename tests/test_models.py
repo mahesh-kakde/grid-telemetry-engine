@@ -239,6 +239,31 @@ def test_extreme_shock_fires_both_dual_triggers(artifacts_bundle):
     assert np.all(is_structural), "Observation-aware Isolation Forest + IQR must flag CRITICAL GRID FAULT"
 
 
+def test_detect_structural_anomalies_detailed_exposes_gate1_outlier(artifacts_bundle):
+    from src.models.infer_and_detect import detect_structural_anomalies_detailed
+
+    df_base = artifacts_bundle.reference_baselines["NR"].head(5)
+    p10, p50, p90 = predict_quantiles(df_base, "NR", artifacts_bundle)
+
+    # nominal median should not trigger Gate 1 or Gate 2
+    scores_nom, struct_nom, trig_b_nom, trig_a_nom = detect_structural_anomalies_detailed(
+        X=df_base, y_actual=p50, p10=p10, p50=p50, p90=p90, region="NR", bundle=artifacts_bundle
+    )
+    assert len(trig_a_nom) == len(df_base)
+    assert np.all(~trig_a_nom)
+    assert np.all(~trig_b_nom)
+    assert np.all(~struct_nom)
+
+    # extreme shock triggers both Gate 1 (isolation_outlier) and Gate 2
+    extreme_shock = p90 + 150000.0
+    _, struct_hi, trig_b_hi, trig_a_hi = detect_structural_anomalies_detailed(
+        X=df_base, y_actual=extreme_shock, p10=p10, p50=p50, p90=p90, region="NR", bundle=artifacts_bundle
+    )
+    assert np.all(trig_a_hi)
+    assert np.all(trig_b_hi)
+    assert np.all(struct_hi)
+
+
 def test_cqr_calibration_widening_increases_band(artifacts_bundle):
     from src.models.infer_and_detect import predict_quantiles
 

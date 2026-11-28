@@ -76,6 +76,7 @@ def test_precompute_single_region_runner(tmp_path):
     assert payload["data_source"] == "baseline_fallback"
     assert len(payload["forecasts"]) == 72
     assert "nominal_anomaly" in payload
+    assert isinstance(payload["nominal_anomaly"]["isolation_outlier"], bool)
     assert len(payload["nominal_anomaly"]["anomaly_shap_features"]) == 3
     assert "drift_summary" in payload
     assert payload["drift_summary"]["window_source"] == "baseline_fallback"

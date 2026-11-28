@@ -216,7 +216,7 @@ def precompute_region(
         fetch_weather_forecast_map,
         generate_72h_multi_step_forecast,
         predict_quantiles,
-        detect_structural_anomalies,
+        detect_structural_anomalies_detailed,
     )
     from src.monitoring.drift_check import (
         evaluate_feature_drift,
@@ -290,7 +290,7 @@ def precompute_region(
     features_df = pd.DataFrame([feature_row[bundle.feature_columns]])
     p10, p50, p90 = predict_quantiles(features_df, region, bundle, widened=widened)
     actual_demand = float(feature_row["demand_mw"])
-    scores, is_structural, trigger_b = detect_structural_anomalies(
+    scores, is_structural, trigger_b, trigger_a = detect_structural_anomalies_detailed(
         X=features_df,
         y_actual=np.array([actual_demand]),
         p10=p10,
@@ -313,6 +313,7 @@ def precompute_region(
         "predicted_p50_mw": round(float(p50[0]), 2),
         "predicted_p90_mw": round(float(p90[0]), 2),
         "anomaly_score": round(float(scores[0]), 4),
+        "isolation_outlier": bool(trigger_a[0]),
         "is_structural": bool(is_structural[0]),
         "residual_breach": bool(trigger_b[0]),
         "top_shap_features": top_shap,

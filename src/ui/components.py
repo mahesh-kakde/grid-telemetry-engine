@@ -183,13 +183,16 @@ def build_sentinel_gates_html(anomaly_res: Dict[str, Any]) -> str:
     breach = bool(anomaly_res["residual_breach"])
     structural = bool(anomaly_res["is_structural"])
     iso_score = float(anomaly_res.get("anomaly_score", 0.0))
-    # gate 1 (isolation forest) is inferred when gate 2 holds or from raw isolation score
-    gate1_flagged = structural or (iso_score <= -0.57 and breach)
+    if anomaly_res.get("isolation_outlier") is not None:
+        gate1_flagged = bool(anomaly_res["isolation_outlier"]) or structural
+    else:
+        # fallback for legacy cached snapshots lacking explicit isolation_outlier boolean
+        gate1_flagged = structural or iso_score <= -0.57
 
     env_cls = "status-err" if breach else "status-ok"
     env_txt = "Breached" if breach else "Within Bounds"
     gate1_cls = "status-err" if structural else ("status-warn" if gate1_flagged else "status-ok")
-    gate1_txt = "Outlier" if structural else ("Elevated" if iso_score < -0.54 else "Normal")
+    gate1_txt = "Outlier" if (structural or gate1_flagged) else "Normal"
     verdict_cls = "status-err" if structural else "status-ok"
     verdict_txt = "Anomaly Alert" if structural else "Normal"
 

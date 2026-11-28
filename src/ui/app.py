@@ -220,7 +220,7 @@ def evaluate_live_anomaly(region: str, custom_demand: Optional[float] = None) ->
     if custom_demand is None:
         return snap["nominal_anomaly"]
 
-    from src.models.infer_and_detect import detect_structural_anomalies, predict_quantiles
+    from src.models.infer_and_detect import detect_structural_anomalies_detailed, predict_quantiles
 
     bundle, explainer = get_cached_artifacts()
     feature_row = get_latest_feature_row(region)
@@ -230,7 +230,7 @@ def evaluate_live_anomaly(region: str, custom_demand: Optional[float] = None) ->
     p10, p50, p90 = predict_quantiles(features_df, region, bundle, widened=widened)
     actual = float(custom_demand)
 
-    scores, is_structural, trigger_b = detect_structural_anomalies(
+    scores, is_structural, trigger_b, trigger_a = detect_structural_anomalies_detailed(
         X=features_df,
         y_actual=np.array([actual]),
         p10=p10,
@@ -252,6 +252,7 @@ def evaluate_live_anomaly(region: str, custom_demand: Optional[float] = None) ->
         "predicted_p50_mw": round(float(p50[0]), 2),
         "predicted_p90_mw": round(float(p90[0]), 2),
         "anomaly_score": round(float(scores[0]), 4),
+        "isolation_outlier": bool(trigger_a[0]),
         "is_structural": bool(is_structural[0]),
         "residual_breach": bool(trigger_b[0]),
         "top_shap_features": top_shap,
