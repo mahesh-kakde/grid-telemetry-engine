@@ -75,3 +75,26 @@ create table if not exists precomputed_snapshots (
 );
 
 alter table precomputed_snapshots enable row level security;
+
+-- 5. least-privilege read-only role for public web serving (render ui)
+-- after running this migration in supabase sql editor, activate login with a strong password:
+--   alter role grid_reader with login password 'CHANGE_ME_STRONG_PASSWORD';
+-- then set render's SUPABASE_DB_URL using username `grid_reader.<project_ref>`.
+do $$
+begin
+    if not exists (select 1 from pg_roles where rolname = 'grid_reader') then
+        create role grid_reader nologin;
+    end if;
+end $$;
+
+revoke all on all tables in schema public from grid_reader;
+grant usage on schema public to grid_reader;
+grant select on regional_telemetry, precomputed_snapshots to grid_reader;
+
+drop policy if exists grid_reader_select_telemetry on regional_telemetry;
+create policy grid_reader_select_telemetry
+    on regional_telemetry for select to grid_reader using (true);
+
+drop policy if exists grid_reader_select_snapshots on precomputed_snapshots;
+create policy grid_reader_select_snapshots
+    on precomputed_snapshots for select to grid_reader using (true);

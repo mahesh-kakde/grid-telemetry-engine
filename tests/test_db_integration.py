@@ -22,6 +22,14 @@ def test_sql_schemas_and_container_ci_contracts():
         assert f"alter table {table} enable row level security" in setup_sql
         assert f"{table} enable row level security" in migrate_sql
 
+    for sql_text in (setup_sql, migrate_sql):
+        assert "create role grid_reader nologin" in sql_text
+        assert "grant select on regional_telemetry, precomputed_snapshots to grid_reader" in sql_text
+        assert "grid_reader_select_telemetry" in sql_text
+        assert "grid_reader_select_snapshots" in sql_text
+        assert "grant select on model_forecasts" not in sql_text
+        assert "grant select on telemetry_anomalies" not in sql_text
+
     assert "constraint uq_region_timestamp unique (region, timestamp_utc)" in setup_sql
     assert "constraint uq_forecast_vintage unique" in setup_sql
     assert "constraint uq_anomaly_region_time unique (region, timestamp_utc)" in setup_sql
@@ -197,6 +205,29 @@ def test_live_postgres_migrations_upserts_snapshots_and_retention():
     loaded_snap = load_snapshot_from_supabase("NR", db_url=db_url)
     assert loaded_snap is not None and loaded_snap["snapshot_source"] == "supabase_live"
     assert "Live DB Drift HTML" in (load_drift_report_html_from_supabase("NR", db_url=db_url) or "")
+
+    # 3b. verify grid_reader least-privilege role can select snapshots/telemetry via RLS and is blocked from writes/internal tables
+    ro_conn = psycopg2.connect(db_url)
+    try:
+        with ro_conn.cursor() as cur:
+            cur.execute("SET LOCAL ROLE grid_reader;")
+            cur.execute("SELECT payload FROM precomputed_snapshots WHERE region = 'NR';")
+            assert cur.fetchone() is not None
+            cur.execute("SELECT demand_mw FROM regional_telemetry WHERE region = 'NR';")
+            assert len(cur.fetchall()) >= 1
+            for denied_sql in (
+                "DELETE FROM regional_telemetry;",
+                "INSERT INTO precomputed_snapshots (region, model_version, generated_at, payload) VALUES ('XX', '2.0.0', now(), '{}'::jsonb);",
+                "SELECT COUNT(*) FROM model_forecasts;",
+                "SELECT COUNT(*) FROM telemetry_anomalies;",
+            ):
+                cur.execute("SAVEPOINT sp_grid_reader_deny;")
+                with pytest.raises(psycopg2.Error):
+                    cur.execute(denied_sql)
+                cur.execute("ROLLBACK TO SAVEPOINT sp_grid_reader_deny;")
+        ro_conn.rollback()
+    finally:
+        ro_conn.close()
 
     # 4. retention pruning: dry_run previews stale row; real run deletes stale row and keeps fresh row
     dry_res = prune_expired_records(db_url=db_url, retention_days=90, dry_run=True)
