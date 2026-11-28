@@ -32,6 +32,7 @@ def test_sql_schemas_and_container_ci_contracts():
     req_txt = _read_repo_file("requirements.txt").lower()
     req_dev_txt = _read_repo_file("requirements-dev.txt").lower()
     dockerfile = _read_repo_file("Dockerfile")
+    start_sh = _read_repo_file("start.sh")
     render_yaml = _read_repo_file("render.yaml")
     ingest_yml = _read_repo_file(".github", "workflows", "ingest.yml")
 
@@ -39,6 +40,8 @@ def test_sql_schemas_and_container_ci_contracts():
     assert "pytest" in req_dev_txt
     assert "/_stcore/health" not in dockerfile
     assert "/health" in dockerfile
+    assert "${PORT:-7860}" in start_sh
+    assert "${PORT:-7860}/health" in dockerfile
     assert "healthCheckPath: /health" in render_yaml
     assert "python -m src.monitoring.drift_check" not in ingest_yml
     assert "python -m src.models.precompute" in ingest_yml
