@@ -1,3 +1,4 @@
+import inspect
 from typing import Optional
 import numpy as np
 import polars as pl
@@ -5,6 +6,11 @@ import holidays
 
 
 _HOLIDAY_CACHE = {}
+_ROLLING_MIN_KEY = (
+    "min_samples"
+    if "min_samples" in inspect.signature(pl.Expr.rolling_mean).parameters
+    else "min_periods"
+)
 
 
 def get_indian_holidays(years: list[int]) -> set:
@@ -112,10 +118,18 @@ def compute_telemetry_features(
             for lag in [1, 2, 3, 24, 48, 168]
         ])
         .with_columns([
-            pl.col("demand_mw").shift(1).rolling_mean(window_size=w).over("region").alias(f"demand_rolling_mean_{w}h")
+            pl.col("demand_mw")
+            .shift(1)
+            .rolling_mean(window_size=w, **{_ROLLING_MIN_KEY: max(2, w // 2)})
+            .over("region")
+            .alias(f"demand_rolling_mean_{w}h")
             for w in [6, 24, 168]
         ] + [
-            pl.col("demand_mw").shift(1).rolling_std(window_size=w).over("region").alias(f"demand_rolling_std_{w}h")
+            pl.col("demand_mw")
+            .shift(1)
+            .rolling_std(window_size=w, **{_ROLLING_MIN_KEY: max(2, w // 2)})
+            .over("region")
+            .alias(f"demand_rolling_std_{w}h")
             for w in [6, 24, 168]
         ])
         .with_columns([
@@ -135,6 +149,7 @@ def compute_telemetry_features(
     if drop_nulls_flag:
         lazy_df = lazy_df.drop_nulls(
             subset=[
+                "demand_lag_1h",
                 "demand_lag_168h",
                 "demand_rolling_std_168h",
                 "temp_delta_24h",

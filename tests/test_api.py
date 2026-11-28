@@ -136,6 +136,8 @@ def test_asgi_server_security_headers_routes_and_404(monkeypatch):
         res_report = client.get("/reports/drift_report.html")
         assert res_report.status_code == 200
         assert "Statistical Drift Diagnostic Report" in res_report.text
+        assert res_report.headers.get("x-snapshot-source") == "static_fallback"
+        assert "no-store" in res_report.headers.get("cache-control", "")
 
         res_report_nr = client.get("/reports/drift_report.html?region=NR")
         assert res_report_nr.status_code == 200
@@ -247,12 +249,39 @@ def test_server_drift_db_fallback_and_health_readiness(monkeypatch):
             res_db = client.get("/reports/drift_report.html?region=NR")
             assert res_db.status_code == 200
             assert "DB NR Report" in res_db.text
+            assert res_db.headers.get("x-snapshot-source") == "supabase_live"
+            assert "no-store" in res_db.headers.get("cache-control", "")
             mock_conn.close.assert_called_once()
             # repeated request within ttl must hit in-memory cache instead of opening a new db session
             res_db_cached = client.get("/reports/drift_report.html?region=NR")
             assert res_db_cached.status_code == 200
             assert "DB NR Report" in res_db_cached.text
+            assert res_db_cached.headers.get("x-snapshot-source") == "supabase_live"
             assert mock_connect.call_count == 1
+
+        with patch("psycopg2.connect", side_effect=RuntimeError("db down")):
+            res_deep_fail = client.get("/health?deep=1")
+            assert res_deep_fail.status_code == 503
+            deep_body = res_deep_fail.json()
+            assert deep_body["status"] == "degraded"
+            assert deep_body["db_connected"] is False
+            assert "no-store" in res_deep_fail.headers.get("cache-control", "")
+
+        from datetime import datetime, timezone
+
+        deep_conn = MagicMock()
+        deep_cursor = MagicMock()
+        deep_conn.cursor.return_value.__enter__.return_value = deep_cursor
+        deep_cursor.fetchone.return_value = (6, datetime(2026, 11, 28, 12, 15, tzinfo=timezone.utc))
+        with patch("psycopg2.connect", return_value=deep_conn):
+            res_deep_ok = client.get("/health?deep=1")
+            assert res_deep_ok.status_code == 200
+            deep_ok_body = res_deep_ok.json()
+            assert deep_ok_body["status"] == "ok"
+            assert deep_ok_body["db_connected"] is True
+            assert deep_ok_body["snapshot_count"] == 6
+            assert deep_ok_body["latest_snapshot_utc"] == "2026-11-28T12:15:00+00:00"
+            deep_conn.close.assert_called_once()
 
         with patch.object(server, "validate_artifacts_presence", return_value=False):
             res_unhealthy = client.get("/healthz")

@@ -436,6 +436,30 @@ def _fetch_drift_report_from_db(region: str, db_url: str) -> Optional[str]:
         conn.close()
 
 
+def _check_supabase_snapshot_health(db_url: str) -> dict[str, object]:
+    import psycopg2
+
+    conn = psycopg2.connect(db_url, connect_timeout=3)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout = 3000;")
+            cur.execute("SELECT COUNT(*), MAX(generated_at) FROM precomputed_snapshots;")
+            row = cur.fetchone()
+            snap_count = int(row[0]) if row and row[0] is not None else 0
+            latest_ts = (
+                row[1].isoformat()
+                if row and row[1] is not None and hasattr(row[1], "isoformat")
+                else (str(row[1]) if row and row[1] is not None else None)
+            )
+            return {
+                "db_connected": True,
+                "snapshot_count": snap_count,
+                "latest_snapshot_utc": latest_ts,
+            }
+    finally:
+        conn.close()
+
+
 async def drift_report_html(request: Request):
     region = request.query_params.get("region", "ALL_INDIA").upper()
     if region not in VALID_REGIONS:
@@ -446,19 +470,30 @@ async def drift_report_html(request: Request):
         try:
             html_content = await run_in_threadpool(_fetch_drift_report_from_db, region, db_url)
             if html_content:
-                return HTMLResponse(content=html_content, media_type="text/html")
+                return HTMLResponse(
+                    content=html_content,
+                    media_type="text/html",
+                    headers={
+                        "X-Snapshot-Source": "supabase_live",
+                        "Cache-Control": "no-store",
+                    },
+                )
         except Exception as exc:
             logger.warning(f"failed to load drift report from supabase for {region}: {exc}")
 
+    fallback_headers = {
+        "X-Snapshot-Source": "static_fallback",
+        "Cache-Control": "no-store",
+    }
     regional_report_path = (
         DRIFT_REPORT_PATH
         if region == "ALL_INDIA"
         else os.path.join(STATIC_DIR, "reports", f"drift_report_{region}.html")
     )
     if os.path.exists(regional_report_path):
-        return FileResponse(regional_report_path, media_type="text/html")
+        return FileResponse(regional_report_path, media_type="text/html", headers=fallback_headers)
     if os.path.exists(DRIFT_REPORT_PATH):
-        return FileResponse(DRIFT_REPORT_PATH, media_type="text/html")
+        return FileResponse(DRIFT_REPORT_PATH, media_type="text/html", headers=fallback_headers)
     return HTMLResponse(content=NOT_FOUND_HTML, status_code=404)
 
 
@@ -469,14 +504,41 @@ async def health_json(request: Request):
         logger.warning(f"health check artifact validation failed: {exc}")
         artifacts_ready = False
 
-    status_code = 200 if artifacts_ready else 503
+    deep = request.query_params.get("deep", "").lower() in {"1", "true", "yes"}
+    payload: dict[str, object] = {
+        "status": "ok" if artifacts_ready else "unhealthy",
+        "service": "grid-telemetry-engine",
+        "artifacts_ready": artifacts_ready,
+    }
+    is_healthy = artifacts_ready
+
+    if deep:
+        db_url = os.environ.get("SUPABASE_DB_URL")
+        payload["db_configured"] = bool(db_url)
+        if db_url:
+            try:
+                db_health = await run_in_threadpool(_check_supabase_snapshot_health, db_url)
+                payload.update(db_health)
+                if int(db_health.get("snapshot_count", 0)) == 0:
+                    is_healthy = False
+                    payload["status"] = "degraded"
+            except Exception as exc:
+                logger.warning(f"deep health check supabase query failed: {exc}")
+                payload["db_connected"] = False
+                payload["snapshot_count"] = 0
+                payload["latest_snapshot_utc"] = None
+                is_healthy = False
+                payload["status"] = "degraded"
+        else:
+            payload["db_connected"] = False
+            payload["snapshot_count"] = 0
+            payload["latest_snapshot_utc"] = None
+
+    status_code = 200 if is_healthy else 503
     return JSONResponse(
-        {
-            "status": "ok" if artifacts_ready else "unhealthy",
-            "service": "grid-telemetry-engine",
-            "artifacts_ready": artifacts_ready,
-        },
+        payload,
         status_code=status_code,
+        headers={"Cache-Control": "no-store"},
     )
 
 

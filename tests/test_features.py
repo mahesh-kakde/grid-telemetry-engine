@@ -234,3 +234,17 @@ def test_asia_kolkata_calendar_feature_alignment():
     assert res_ist["hour"].to_list() == [23, 0]
     assert res_ist["day_of_week"].to_list() == [7, 1]
     assert res_ist["day_of_year"].to_list() == [35, 36]
+
+
+def test_long_outage_gap_preserves_recent_post_gap_rows():
+    df_full = generate_mock_telemetry(hours=337, region="NR")
+    # remove 8 consecutive hours (h=200..207) to simulate an unrepaired >6h gap
+    gap_times = set(df_full["timestamp_utc"][200:208].to_list())
+    df_gapped = df_full.filter(~pl.col("timestamp_utc").is_in(gap_times))
+
+    feats = compute_telemetry_features(df_gapped, drop_nulls_flag=True, calendar_tz="Asia/Kolkata")
+    assert not feats.is_empty()
+    assert feats["timestamp_utc"].max() == df_full["timestamp_utc"].max()
+    assert len(feats) >= 150
+    assert feats["demand_lag_1h"].null_count() == 0
+    assert feats["demand_rolling_std_168h"].null_count() == 0
