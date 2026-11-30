@@ -70,7 +70,7 @@ flowchart TD
 Implemented in `src/ingestion/fetch_telemetry.py` and `src/ingestion/schemas.py`.
 
 ### Open-Meteo Telemetry Feed
-- Runs on GitHub Actions every 6 hours (`cron: '15 */6 * * *'`), pulling hourly `temperature_2m`, `relative_humidity_2m`, `shortwave_radiation`, and `wind_speed_100m` across `past_days=14` (ingestion backfill) and `forecast_days=4` (exogenous rollout).
+- Runs on GitHub Actions every 6 hours (`15 */6 * * *` via external `workflow_dispatch` trigger), pulling hourly `temperature_2m`, `relative_humidity_2m`, `shortwave_radiation`, and `wind_speed_100m` across `past_days=14` (ingestion backfill) and `forecast_days=4` (exogenous rollout).
 - Uses 3-attempt exponential backoff (`backoff = 2^attempt * 2.0 + U(0, 1)s`), firing `ALERT_WEBHOOK_URL` if retries are exhausted.
 
 ### POSOCO-Calibrated Weather Elasticity Equations

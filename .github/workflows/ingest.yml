@@ -1,9 +1,7 @@
 name: 6-Hour Grid Telemetry Ingestion, Scoring & Drift Engine
 
 on:
-  schedule:
-    # 15 minutes past 00:00, 06:00, 12:00, 18:00 utc
-    - cron: '15 */6 * * *'
+  # triggered reliably every 6h (15 */6 * * *) via Cloudflare Worker workflow_dispatch
   workflow_dispatch:
 
 permissions:
