@@ -346,7 +346,7 @@ def persist_telemetry_to_supabase(
     except Exception as exc:
         logger.error(
             f"failed to connect to supabase database: {exc}. "
-            "verify SUPABASE_DB_URL secret format (e.g. postgresql://postgres:[PASSWORD]@[HOST]:5432/postgres?sslmode=require)"
+            "verify SUPABASE_DB_URL secret format (e.g. postgresql://postgres.<project_ref>:[PASSWORD]@<pooler_host>:5432/postgres?sslmode=require)"
         )
         raise
 

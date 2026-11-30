@@ -75,6 +75,32 @@ def test_precompute_dispatches_consolidated_drift_webhook(monkeypatch):
     assert [r["region"] for r in call_kwargs["json"]["regions"]] == ["NR"]
 
 
+def test_db_read_helpers_enforce_statement_timeout():
+    from unittest.mock import MagicMock, patch
+    from src.models.infer_and_detect import fetch_telemetry_window_from_db
+    from src.models.precompute import (
+        load_drift_report_html_from_supabase,
+        load_snapshot_from_supabase,
+    )
+
+    mock_db_url = "postgresql://mock:mock@localhost:5432/mock"
+    for fn in (
+        lambda: load_snapshot_from_supabase("NR", db_url=mock_db_url),
+        lambda: load_drift_report_html_from_supabase("NR", db_url=mock_db_url),
+        lambda: fetch_telemetry_window_from_db("NR", hours=24, db_url=mock_db_url),
+    ):
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+        mock_cursor.fetchone.return_value = None
+        mock_cursor.fetchall.return_value = []
+        with patch("psycopg2.connect", return_value=mock_conn):
+            fn()
+        executed = [call.args[0] for call in mock_cursor.execute.call_args_list]
+        assert any("SET LOCAL statement_timeout = 5000;" in sql for sql in executed)
+        mock_conn.close.assert_called_once()
+
+
 @pytest.mark.skipif(
     not os.environ.get("TEST_POSTGRES_URL"),
     reason="requires live PostgreSQL container via TEST_POSTGRES_URL",

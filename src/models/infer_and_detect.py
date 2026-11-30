@@ -212,6 +212,7 @@ def fetch_telemetry_window_from_db(
     try:
         conn = psycopg2.connect(target_db, connect_timeout=5)
         with conn.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout = 5000;")
             cur.execute(query, (region, hours))
             rows = cur.fetchall()
             if not rows:
@@ -596,7 +597,7 @@ def persist_forecasts_to_supabase(
     except Exception as exc:
         logger.error(
             f"failed to connect to supabase database: {exc}. "
-            "verify SUPABASE_DB_URL secret format (e.g. postgresql://postgres:[PASSWORD]@[HOST]:5432/postgres?sslmode=require)"
+            "verify SUPABASE_DB_URL secret format (e.g. postgresql://postgres.<project_ref>:[PASSWORD]@<pooler_host>:5432/postgres?sslmode=require)"
         )
         raise
 

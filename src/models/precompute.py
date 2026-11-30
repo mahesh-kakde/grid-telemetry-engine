@@ -42,6 +42,7 @@ def load_snapshot_from_supabase(
     try:
         conn = psycopg2.connect(target_db, connect_timeout=5)
         with conn.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout = 5000;")
             cur.execute(
                 """
                 SELECT payload, generated_at, model_version
@@ -126,6 +127,7 @@ def load_drift_report_html_from_supabase(
     try:
         conn = psycopg2.connect(target_db, connect_timeout=5)
         with conn.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout = 5000;")
             cur.execute(
                 "SELECT drift_report_html FROM precomputed_snapshots WHERE region = %s;",
                 (region,),
