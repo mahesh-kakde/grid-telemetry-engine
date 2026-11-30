@@ -3,7 +3,7 @@ headless = true
 enableCORS = true
 enableXsrfProtection = true
 enableWebsocketCompression = true
-enableStaticServing = true
+enableStaticServing = false
 
 [browser]
 gatherUsageStats = false

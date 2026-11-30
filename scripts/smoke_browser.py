@@ -64,6 +64,7 @@ def _run_desktop_checks(browser) -> None:
     page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
     page.get_by_text("National Power Grid Telemetry").wait_for(state="visible", timeout=30000)
     page.get_by_text("Demand Forecast (All India)").wait_for(state="visible", timeout=30000)
+    assert not page.locator("#gte-mobile-notice").is_visible()
     _assert_no_horizontal_overflow(page, "desktop-forecast")
 
     page.locator(".st-key-nav_control").get_by_text("Anomaly Check", exact=True).click()
@@ -95,6 +96,12 @@ def _run_mobile_checks(browser) -> None:
     page.on("pageerror", lambda err: errors.append(str(err)))
 
     page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
+    mobile_notice = page.locator("#gte-mobile-notice")
+    mobile_notice.wait_for(state="visible", timeout=15000)
+    assert "Best viewed on desktop or laptop" in mobile_notice.inner_text()
+    page.locator("#gte-mobile-notice-close").tap()
+    mobile_notice.wait_for(state="detached", timeout=10000)
+
     page.get_by_text("National Power Grid Telemetry").wait_for(state="visible", timeout=30000)
     _assert_no_horizontal_overflow(page, "mobile-forecast")
 

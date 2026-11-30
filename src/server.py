@@ -181,7 +181,111 @@ _BOOT_STYLE = """<style id="telemetry-boot-style">
       @media (prefers-reduced-motion: reduce) {
         .boot-fill, .boot-line { animation: none; }
       }
+      #gte-mobile-notice {
+        display: none;
+      }
+      @media (max-width: 640px) {
+        #gte-mobile-notice:not([data-dismissed="1"]) {
+          position: fixed;
+          inset: 0;
+          z-index: 999999;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 20px;
+          background: rgba(29, 29, 31, 0.34);
+          backdrop-filter: blur(4px);
+          -webkit-backdrop-filter: blur(4px);
+        }
+      }
+      .gte-mobile-notice-card {
+        width: min(360px, 100%);
+        background: #ffffff;
+        border: 1px solid #d2d2d7;
+        border-radius: 18px;
+        padding: 18px 18px 18px 20px;
+        box-shadow: 0 18px 42px rgba(0, 0, 0, 0.18);
+        box-sizing: border-box;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+      }
+      .gte-mobile-notice-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .gte-mobile-notice-title {
+        font-size: 16px;
+        font-weight: 700;
+        line-height: 1.3;
+        color: #1d1d1f;
+        margin: 0 0 6px 0;
+      }
+      .gte-mobile-notice-desc {
+        font-size: 13.5px;
+        line-height: 1.48;
+        color: #515154;
+        margin: 0;
+      }
+      .gte-mobile-notice-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 30px;
+        height: 30px;
+        flex-shrink: 0;
+        border-radius: 50%;
+        background: #f2f2f7;
+        border: 1px solid #d2d2d7;
+        color: #515154;
+        font-size: 18px;
+        line-height: 1;
+        padding: 0;
+        margin: 0;
+        cursor: pointer;
+        appearance: none;
+        -webkit-appearance: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .gte-mobile-notice-close:hover,
+      .gte-mobile-notice-close:active {
+        background: #e5e5ea;
+        color: #1d1d1f;
+      }
+      .gte-mobile-notice-close:focus-visible {
+        outline: 2px solid #0066cc;
+        outline-offset: 2px;
+      }
     </style>"""
+
+_MOBILE_NOTICE_HTML = (
+    '<div id="gte-mobile-notice" role="dialog" aria-modal="true" aria-labelledby="gte-mobile-notice-title">'
+    '<div class="gte-mobile-notice-card">'
+    '<div class="gte-mobile-notice-head">'
+    '<div>'
+    '<div id="gte-mobile-notice-title" class="gte-mobile-notice-title">Best viewed on desktop or laptop</div>'
+    '<p class="gte-mobile-notice-desc">Interactive charts and full data tables are tailored for larger screens. Close this notice to continue on mobile.</p>'
+    '</div>'
+    '<button id="gte-mobile-notice-close" class="gte-mobile-notice-close" type="button" aria-label="Close notice">&times;</button>'
+    '</div>'
+    '</div>'
+    '</div>'
+    '<script>'
+    '(function(){'
+    'var el=document.getElementById("gte-mobile-notice");'
+    'var btn=document.getElementById("gte-mobile-notice-close");'
+    'if(!el||!btn)return;'
+    'try{if(window.sessionStorage&&window.sessionStorage.getItem("gte_mobile_notice_dismissed")==="1"){el.remove();return;}}catch(e){}'
+    'function dismiss(){'
+    'try{if(window.sessionStorage)window.sessionStorage.setItem("gte_mobile_notice_dismissed","1");}catch(e){}'
+    'el.setAttribute("data-dismissed","1");'
+    'el.remove();'
+    '}'
+    'btn.addEventListener("click",dismiss);'
+    'document.addEventListener("keydown",function(ev){if(ev.key==="Escape"&&document.getElementById("gte-mobile-notice"))dismiss();});'
+    '})();'
+    '</script>'
+)
 
 _BOOT_ROOT_HTML = (
     '<div id="root">'
@@ -215,6 +319,8 @@ def _inject_seo_head(html_bytes: bytes) -> bytes:
         html_text = html_text.replace("</head>", f"    {_BOOT_STYLE}\n  </head>", 1)
     if '<div id="root"></div>' in html_text:
         html_text = html_text.replace('<div id="root"></div>', _BOOT_ROOT_HTML, 1)
+    if "</body>" in html_text and 'id="gte-mobile-notice"' not in html_text:
+        html_text = html_text.replace("</body>", f"    {_MOBILE_NOTICE_HTML}\n  </body>", 1)
     # route bundled static assets through a fresh versioned namespace so old immutable cdn edges cannot poison js imports
     html_text = html_text.replace('"./static/', '"./assets-v2/static/')
     html_text = html_text.replace("'./static/", "'./assets-v2/static/")

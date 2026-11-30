@@ -9,6 +9,7 @@ if importlib.util.find_spec("src") is None and root_dir not in sys.path:
 
 import html
 import inspect
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 import numpy as np
@@ -221,10 +222,6 @@ def get_latest_feature_context(region: str) -> tuple[pd.Series, str]:
     return feat_df.iloc[-1].copy(), effective_source
 
 
-def get_latest_feature_row(region: str) -> pd.Series:
-    return get_latest_feature_context(region)[0]
-
-
 @st.cache_data(ttl=300, max_entries=24, show_spinner=False)
 def evaluate_live_anomaly(region: str, custom_demand: Optional[float] = None) -> Dict[str, Any]:
     snap = load_snapshot(region)
@@ -405,9 +402,13 @@ if active_nav != "Info for Nerds":
     selected_region = _safe_segmented_choice(selected_region_raw, "active_region", "ALL_INDIA")
     region_full_name = REGION_FULL_NAMES.get(selected_region, selected_region)
 
-    # show structured skeleton window during cold session snapshot fetch so first paint is immediate
+    # show structured skeleton window during cold session snapshot fetch or after 5m cache ttl expiry
     dashboard_loader = st.empty()
+    now_mono = time.monotonic()
     hydrated_regions = st.session_state.setdefault("_hydrated_regions", set())
+    hydrated_at = float(st.session_state.get("_snapshots_hydrated_at", 0.0))
+    if hydrated_at and (now_mono - hydrated_at) >= 295.0:
+        hydrated_regions.clear()
     if selected_region not in hydrated_regions:
         dashboard_loader.markdown(build_dashboard_skeleton_html(region_full_name), unsafe_allow_html=True)
 
@@ -423,6 +424,7 @@ if active_nav != "Info for Nerds":
     avg_band_mw = float((df_fc["forecast_p90"] - df_fc["forecast_p10"]).mean()) if not df_fc.empty else 0.0
 
     hydrated_regions.update(REGIONS)
+    st.session_state["_snapshots_hydrated_at"] = now_mono
     dashboard_loader.empty()
 
 if active_nav == "Forecast":
@@ -476,6 +478,10 @@ if active_nav == "Forecast":
     _render_plotly_chart(get_forecast_figure(selected_region, selected_horizon, widened_flag))
 
     st.markdown(f"### Hourly Forecast Table (Next {selected_horizon}h)")
+    st.markdown(
+        "<div class='chart-mobile-hint'><strong>Tip:</strong> Swipe horizontally across the table to view Expected p50 and Upper p90 bounds.</div>",
+        unsafe_allow_html=True,
+    )
     df_table_display, forecast_csv = get_forecast_table_payload(selected_region, selected_horizon)
     st.dataframe(
         df_table_display,
@@ -483,10 +489,10 @@ if active_nav == "Forecast":
         height=458,
         hide_index=True,
         column_config={
-            "Target Time (UTC)": st.column_config.TextColumn("Target Time (UTC)", width=180),
-            "Lower p10 (MW)": st.column_config.TextColumn("Lower p10 (MW)", width=150, alignment="right"),
-            "Expected p50 (MW)": st.column_config.TextColumn("Expected p50 (MW)", width=160, alignment="right"),
-            "Upper p90 (MW)": st.column_config.TextColumn("Upper p90 (MW)", width=150, alignment="right"),
+            "Target Time (UTC)": st.column_config.TextColumn("Target Time (UTC)", width=144),
+            "Lower p10 (MW)": st.column_config.TextColumn("Lower p10 (MW)", width=122, alignment="right"),
+            "Expected p50 (MW)": st.column_config.TextColumn("Expected p50 (MW)", width=128, alignment="right"),
+            "Upper p90 (MW)": st.column_config.TextColumn("Upper p90 (MW)", width=122, alignment="right"),
         },
     )
     st.download_button(
@@ -556,10 +562,16 @@ elif active_nav == "Anomaly Check":
         if custom_val is not None:
             st.session_state[custom_state_key] = float(custom_val)
 
-    evaluated_scenarios = st.session_state.setdefault("_evaluated_scenarios", set())
+    evaluated_scenarios = st.session_state.setdefault("_evaluated_scenarios", {})
+    if not isinstance(evaluated_scenarios, dict):
+        evaluated_scenarios = {}
+        st.session_state["_evaluated_scenarios"] = evaluated_scenarios
     eval_cache_key = (selected_region, None if custom_val is None else round(float(custom_val), 2))
     sentinel_loader = st.empty()
-    if custom_val is not None and eval_cache_key not in evaluated_scenarios:
+    now_eval = time.monotonic()
+    last_eval_at = evaluated_scenarios.get(eval_cache_key)
+    needs_loader = custom_val is not None and (last_eval_at is None or (now_eval - float(last_eval_at)) >= 295.0)
+    if needs_loader:
         sentinel_loader.markdown(
             build_operation_loading_html(
                 "Evaluating Load Scenario",
@@ -569,7 +581,7 @@ elif active_nav == "Anomaly Check":
         )
 
     anomaly_res = evaluate_live_anomaly(selected_region, custom_demand=custom_val)
-    evaluated_scenarios.add(eval_cache_key)
+    evaluated_scenarios[eval_cache_key] = now_eval
     sentinel_loader.empty()
 
     if (
@@ -608,6 +620,10 @@ elif active_nav == "Anomaly Check":
     )
 
     st.markdown("### Contribution Breakdown")
+    st.markdown(
+        "<div class='chart-mobile-hint'><strong>Tip:</strong> Swipe horizontally across the table to view Feature Code, Contribution, and Observed Value.</div>",
+        unsafe_allow_html=True,
+    )
     df_attr = pd.DataFrame([
         {
             "Rank": f"#{i + 1}",
@@ -624,11 +640,11 @@ elif active_nav == "Anomaly Check":
         height="content",
         hide_index=True,
         column_config={
-            "Rank": st.column_config.TextColumn("Rank", width=64),
-            "Parameter": st.column_config.TextColumn("Parameter", width=220),
-            "Code": st.column_config.TextColumn("Code", width=160),
-            "Contribution": st.column_config.TextColumn("Contribution", width=110, alignment="right"),
-            "Observed Value": st.column_config.TextColumn("Observed Value", width=120, alignment="right"),
+            "Rank": st.column_config.TextColumn("Rank", width=52),
+            "Parameter": st.column_config.TextColumn("Parameter", width=215),
+            "Code": st.column_config.TextColumn("Code", width=148),
+            "Contribution": st.column_config.TextColumn("Contribution", width=106, alignment="right"),
+            "Observed Value": st.column_config.TextColumn("Observed Value", width=114, alignment="right"),
         },
     )
 
@@ -712,13 +728,13 @@ elif active_nav == "Model Health":
         height="content",
         hide_index=True,
         column_config={
-            "Parameter": st.column_config.TextColumn("Parameter", width=176),
-            "Status": st.column_config.TextColumn("Status", width=88),
+            "Parameter": st.column_config.TextColumn("Parameter", width=250),
+            "Status": st.column_config.TextColumn("Status", width=86),
             "Observed": st.column_config.TextColumn("Observed", width=76, alignment="right"),
             "Limit": st.column_config.TextColumn("Limit", width=62, alignment="right"),
             "P-Value": st.column_config.TextColumn("P-Value", width=82, alignment="right"),
             "Test": st.column_config.TextColumn("Statistical Test", width=140),
-            "Code": st.column_config.TextColumn("Feature", width=150),
+            "Code": st.column_config.TextColumn("Feature", width=184),
         },
     )
 
@@ -739,20 +755,35 @@ else:
     st.markdown("## Info for Nerds")
     st.markdown(
         "<div class='section-lead'>"
-        "High-level system architecture, core formulas, and key engineering choices behind forecasting, anomaly detection, and drift monitoring."
+        "How a 6-grid probabilistic load forecasting, anomaly detection, and drift monitoring engine runs end-to-end "
+        "on &#36;0 cloud infrastructure — separating heavy 6-hour ML batches from fast, low-memory live serving."
         "</div>",
         unsafe_allow_html=True,
     )
     st.markdown(build_nerds_overview_kpis_html(), unsafe_allow_html=True)
 
-    st.markdown("### How the Pipeline Works")
+    st.markdown("### How the System Runs Every 6 Hours")
+    st.markdown(
+        "<div class='section-lead'>"
+        "A deterministic 6-stage pipeline wakes up on schedule, ingests weather, scores models, checks drift, "
+        "and publishes precomputed snapshots so live visitors never trigger heavy ML inference."
+        "</div>",
+        unsafe_allow_html=True,
+    )
     st.markdown(build_architecture_grid_html(), unsafe_allow_html=True)
+
+    st.markdown("### Free-Tier Constraints & Engineering Workarounds")
+    st.markdown(
+        "<div class='section-lead'>"
+        "Running scheduled inference, PostgreSQL storage, and a responsive UI on strict free plans exposed real "
+        "operational limits — each constraint shaped the production design."
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(build_implementation_details_html(), unsafe_allow_html=True)
 
     st.markdown("### Core Decision & Calibration Formulas")
     st.markdown(build_nerds_math_cards_html(), unsafe_allow_html=True)
-
-    st.markdown("### Engineering Highlights")
-    st.markdown(build_implementation_details_html(), unsafe_allow_html=True)
 
     st.markdown("### System Stack Summary")
     st.markdown(build_stack_summary_html(), unsafe_allow_html=True)

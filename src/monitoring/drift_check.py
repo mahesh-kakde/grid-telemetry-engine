@@ -6,14 +6,9 @@ from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
-from scipy.stats import chi2_contingency, ks_2samp, wasserstein_distance
-import requests
 
 from src.logging_config import configure_logging
-from src.models.load_artifacts import (
-    load_reference_baseline,
-    REGIONS,
-)
+from src.models.load_artifacts import REGIONS
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +200,8 @@ def _evaluate_categorical_drift(u: np.ndarray, v: np.ndarray) -> Dict[str, Any]:
         }
     c_u = np.array([pair[0] for pair in active], dtype=float)
     c_v = np.array([pair[1] for pair in active], dtype=float)
+    from scipy.stats import chi2_contingency
+
     tvd = 0.5 * float(np.sum(np.abs(c_u / len(u) - c_v / len(v))))
     _, p_val, _, _ = chi2_contingency([c_u, c_v])
     is_drifted = bool(tvd >= TVD_THRESHOLD and p_val < KS_PVALUE_THRESHOLD)
@@ -231,6 +228,8 @@ def evaluate_feature_drift(
             [c for c in feature_cols if c in ref_df.columns and c in curr_df.columns]
             + ([target_col] if target_col in ref_df.columns and target_col in curr_df.columns else [])
         ))
+
+    from scipy.stats import ks_2samp, wasserstein_distance
 
     metrics = {}
     for col in eval_cols:
@@ -876,7 +875,7 @@ def fetch_trailing_telemetry_window(
 ) -> pd.DataFrame:
     # retrieves trailing 7-day feature window from supabase cursor helper or baseline fallback
     from src.models.infer_and_detect import fetch_telemetry_window_from_db
-    from src.models.load_artifacts import resolve_calendar_timezone
+    from src.models.load_artifacts import load_reference_baseline, resolve_calendar_timezone
     from src.features.build_features import compute_telemetry_features
 
     pl_df = fetch_telemetry_window_from_db(
@@ -905,6 +904,8 @@ def run_drift_monitoring_pipeline(
     render_trigger_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     # executes 7-day vs 30-day baseline statistical comparison and exports html report
+    from src.models.load_artifacts import load_reference_baseline
+
     logger.info(f"initiating statistical drift audit for region '{region}'...")
     ref_df = load_reference_baseline(region)
     curr_df = fetch_trailing_telemetry_window(db_url=db_url, region=region, window_hours=168)
@@ -927,6 +928,8 @@ def run_drift_monitoring_pipeline(
     # dispatch automated webhook if drift alarm triggered
     if drift_summary["drift_alarm"] and render_trigger_url:
         try:
+            import requests
+
             payload = {
                 "event": "dataset_drift_alert",
                 "region": region,

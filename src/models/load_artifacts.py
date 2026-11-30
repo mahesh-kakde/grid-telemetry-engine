@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import gc
 import hashlib
 import hmac
@@ -5,10 +7,12 @@ import os
 import json
 import logging
 import threading
-from typing import List, Dict, Any, Optional
-import lightgbm as lgb
+from typing import TYPE_CHECKING, List, Dict, Any, Optional
 import joblib
-import pandas as pd
+
+if TYPE_CHECKING:
+    import lightgbm as lgb
+    import pandas as pd
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +119,8 @@ def load_lgb_booster(
     if not os.path.exists(model_path):
         raise FileNotFoundError(f"booster file not found: {model_path}")
 
+    import lightgbm as lgb
+
     booster = lgb.Booster(model_file=model_path)
     return booster
 
@@ -170,6 +176,8 @@ def load_reference_baseline(
     parquet_path = os.path.join(reg_dir, "baselines", f"reference_baseline_{region}.parquet")
     if not os.path.exists(parquet_path):
         raise FileNotFoundError(f"reference baseline parquet not found: {parquet_path}")
+    import pandas as pd
+
     return pd.read_parquet(parquet_path)
 
 

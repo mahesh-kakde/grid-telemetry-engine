@@ -100,6 +100,9 @@ def test_asgi_server_security_headers_routes_and_404(monkeypatch):
                 assert "max-age=" in res_html.headers.get("strict-transport-security", "")
                 assert "frame-ancestors 'self'" in res_html.headers.get("content-security-policy", "")
                 assert '<meta name="description"' in res_html.text
+                assert 'id="gte-mobile-notice"' in res_html.text
+                assert "Best viewed on desktop or laptop" in res_html.text
+                assert 'id="gte-mobile-notice-close"' in res_html.text
                 assert "./assets-v2/static/js/" in res_html.text
                 assert "no-store" in res_html.headers.get("cache-control", "")
 

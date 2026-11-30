@@ -104,13 +104,15 @@ def test_streamlit_app_renders_and_handles_region_and_shock():
     assert len(at.expander) == 0
     nerds_text = "\n".join(el.value for el in at.markdown)
     assert "Info for Nerds" in nerds_text
-    assert "Precomputed DB Snapshots" in nerds_text
-    assert "How the Pipeline Works" in nerds_text
+    assert "How the System Runs Every 6 Hours" in nerds_text
+    assert "Cloudflare Worker → GitHub Actions" in nerds_text
+    assert "Free-Tier Constraints" in nerds_text
+    assert "Render 15-Minute Sleep &amp; Shallow Health Checks" in nerds_text
+    assert "GitHub Actions Cron Jitter &amp; 60-Day Pause" in nerds_text
     assert "Core Decision & Calibration Formulas" in nerds_text
-    assert "Engineering Highlights" in nerds_text
     assert "System Stack Summary" in nerds_text
     assert "<table class='stack-table'" in nerds_text
-    assert "Ingestion &amp; Storage" in nerds_text
+    assert "Orchestration &amp; Keep-Alive" in nerds_text
     assert "https://github.com/mahesh-kakde/grid-telemetry-engine/blob/main/README.md" in nerds_text
     assert "README.md" in nerds_text
 
@@ -180,6 +182,8 @@ def test_ui_helpers_notices_accessibility_and_report_mobile_css():
     assert ".info-tip:focus::after" in css_src
     assert ".info-tip:active::after" in css_src
     assert ".stack-table" in css_src
+    assert ".skeleton-region-banner" in css_src
+    assert "st-key-global_header_shell::after" in css_src
     assert "width: min(240px, 44vw)" in css_src
     assert "width: min(240px, 78vw)" in css_src
     assert "tabular-nums" in css_src
@@ -331,15 +335,23 @@ def test_shap_figure_uses_readable_inside_and_outside_bar_text_colors():
     drivers = [
         {"feature": "demand_mw", "shap_value": 1.25},
         {"feature": "demand_delta_1h", "shap_value": 0.42},
-        {"feature": "temperature_2m", "shap_value": -0.02},
+        {"feature": "temperature_2m", "shap_value": -0.266},
     ]
     for mode in ("anomaly", "forecast"):
         fig = build_shap_figure(drivers, mode=mode)
         bar = fig.data[0]
-        assert bar.textposition == "auto"
+        assert tuple(bar.textposition) == ("inside", "outside", "outside")
+        assert bar.textangle == 0
+        assert bar.constraintext == "none"
         assert bar.insidetextfont.color == "#ffffff"
         assert bar.outsidetextfont.color == "#1d1d1f"
         assert bar.textfont.color is None
+        x_lo, x_hi = fig.layout.xaxis.range
+        assert x_lo < -0.266
+        assert x_hi > 1.25
+
+    with open(APP_PATH, "r", encoding="utf-8") as f:
+        assert "def get_latest_feature_row" not in f.read()
 
 
 def test_streamlit_anomaly_check_surfaces_live_db_fallback_notice(monkeypatch):

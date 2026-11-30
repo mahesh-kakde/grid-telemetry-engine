@@ -259,10 +259,10 @@ def build_shap_driver_cards_html(drivers: List[Dict[str, Any]], mode: str) -> st
 
 def build_nerds_overview_kpis_html() -> str:
     kpis = (
-        ("Telemetry Scope", "6 Grids", "All India aggregate plus 5 regional grids"),
-        ("Forecast Models", "18 Boosters", "LightGBM p10 / p50 / p90 with conformal margins"),
-        ("Fault Detection", "Dual-Trigger", "Isolation Forest + 1.5×IQR bound agreement"),
-        ("Refresh Cadence", "Every 6h", "Automated ETL, scoring, and snapshot caching"),
+        ("Coverage", "6 Grids", "All India national load reconciled over 5 regions"),
+        ("Forecast Engine", "18 Boosters", "LightGBM p10 / p50 / p90 with conformal intervals"),
+        ("Fault Sentinel", "Dual-Trigger", "Isolation Forest + 1.5×IQR consensus gate"),
+        ("Cloud Budget", "&#36;0 / Month", "Cloudflare Worker, GitHub Actions, Supabase & Render"),
     )
     cards = "".join(
         "<div class='kpi-card'>"
@@ -278,34 +278,34 @@ def build_nerds_overview_kpis_html() -> str:
 def build_architecture_grid_html() -> str:
     steps = [
         (
-            "1. Ingestion & Validation",
-            "Live Weather + Scaled Load",
-            "Pulls hourly Open-Meteo temperature, humidity, solar radiation, and wind across 6 regional hubs to drive a POSOCO-calibrated demand series with automated gap repair.",
+            "01 · Reliable Wakeup",
+            "Cloudflare Worker → GitHub Actions",
+            "Every 6 hours (15 */6 * * *), a Cloudflare Worker triggers workflow_dispatch directly, avoiding GitHub cron queue drift and 60-day inactivity pauses.",
         ),
         (
-            "2. Feature Pipeline",
-            "Leakage-Free Signals",
-            "Resamples each series onto clean 1-hour steps in Asia/Kolkata, computes Indian holiday calendars and cyclical harmonics, and shifts rolling windows strictly into the past.",
+            "02 · Weather & Calibrated Load",
+            "Open-Meteo + POSOCO Scale",
+            "Fetches hourly temperature, humidity, solar radiation, and wind across 6 regional hubs to drive a POSOCO-calibrated IST demand stream with gap repair.",
         ),
         (
-            "3. Forecast Engine",
-            "72h Conformal Intervals",
-            "Projects 1h to 72h demand recursively across p10, p50, and p90 LightGBM models, widens raw bands using calibrated error margins, and reconciles All India as the regional sum.",
+            "03 · Causal Features",
+            "Polars 1h Alignment",
+            "Resamples observations onto strict 1-hour steps in Asia/Kolkata, adds Indian holiday flags and diurnal harmonics, and shifts rolling stats cleanly backward.",
         ),
         (
-            "4. Anomaly Check",
-            "Consensus Outlier Gate",
-            "Evaluates incoming demand and real-time ramp features together, raising an alert only when both the Isolation Forest model and the 1.5×IQR quantile bounds trigger.",
+            "04 · Forecast & Accuracy Log",
+            "72h Conformal Quantiles",
+            "Projects recursive 72h p10/p50/p90 curves reconciled so All India equals the sum of the 5 regions, and scores past horizons in model_forecasts.",
         ),
         (
-            "5. Explainability & Drift",
+            "05 · Anomaly & Drift Audit",
             "TreeSHAP & Adaptive Bands",
-            "Explains both demand drivers (MW) and outlier risk via TreeSHAP, and compares trailing 7-day data vs December 2024 to auto-widen intervals to 90% above 30% drift.",
+            "Raises alerts only when Isolation Forest and 1.5×IQR bounds agree, computes SHAP drivers, and widens bands to 90% CQR when seasonal drift passes 30%.",
         ),
         (
-            "6. Serving Layer",
-            "Precomputed DB Snapshots",
-            "Scheduled runs publish precomputed snapshots and HTML drift reports to Supabase PostgreSQL so page loads return instantly without re-running full 72-hour inference.",
+            "06 · Publish, Prune & Serve",
+            "Supabase → Render + UptimeRobot",
+            "Publishes 6 snapshots and drift HTML, prunes data older than 90 days, and serves users via read-only grid_reader while UptimeRobot probes /health?deep=true.",
         ),
     ]
     cards = [
@@ -427,48 +427,75 @@ def build_drift_criteria_card_html() -> str:
 
 
 def build_implementation_details_html() -> str:
-    return _render_details_card((
+    items = (
         (
-            "Data Source &amp; Weather Elasticity",
-            "Open-Meteo weather feeds run live every 6 hours, driving an IST demand simulation calibrated to POSOCO Dec 2024 regional scales (disclosed as non-SCADA synthetic load).",
+            "Render 15-Minute Sleep & Shallow Health Checks",
+            "Render Free idles web services after 15 minutes of inactivity (~45s cold boot), while a shallow /health ping ignores broken DB links or tampered model files.",
+            "UptimeRobot polls /health?deep=true every 5 minutes — keeping the container warm while verifying SHA-256 model checksums, PostgreSQL connectivity, and all 6 snapshots (cached for 5 min to avoid repeated disk hashing).",
         ),
         (
-            "Zero-Leakage Causal Design",
-            "Hourly <code>1h</code> Polars upsampling prevents dropped packets from aliasing lags, while rolling averages and standard deviations shift strictly past target time via <code>.shift(1)</code>.",
+            "GitHub Actions Cron Jitter & 60-Day Pause",
+            "GitHub's native on: schedule cron drifts by 1–2 hours during busy UTC periods and automatically disables if a repository receives no commits for 60 days.",
+            "Replaced GitHub cron with a free Cloudflare Worker running every 6 hours (15 */6 * * *) to call workflow_dispatch, paired with a stripped requirements-pipeline.txt so batch runs skip UI dependencies.",
         ),
         (
-            "Storage, Security &amp; Retention",
-            "Supabase PostgreSQL stores telemetry, forecast vintages, anomaly logs, and snapshots behind Row-Level Security (<code>RLS</code>), SHA-256 verified model artifacts, and 90-day pruning.",
+            "512 MB RAM Budget in a Single Container",
+            "Running multi-step 72h LightGBM rollouts and TreeSHAP across all 6 regions on every page view exceeds Render Free's 512 MB memory and 0.1 CPU allocation.",
+            "Batch runs precompute JSON snapshots and drift reports in advance; the FastAPI + Streamlit process performs a single batched snapshot query into bounded caches and enforces a 2-region LRU cap on live overrides.",
         ),
         (
-            "Low-Memory Serving Architecture",
-            "One single-query batch load hydrates all 6 regions on startup; lazy-loaded models and TreeSHAP explainers use a 2-region LRU cap to fit cleanly inside a 512 MB container.",
+            "IPv4 Runners vs. Supabase Connection Limits",
+            "Direct Supabase hosts are IPv6-only (unreachable from GitHub's IPv4 runners), while session poolers quickly exhaust client slots if web queries linger.",
+            "GitHub Actions writes over the IPv4 session pooler, whereas the live web app connects through the transaction pooler as a read-only grid_reader RLS role with 5-second query timeouts.",
         ),
-    ))
+        (
+            "Seasonal Weather Drift & 500 MB Storage Cap",
+            "Static 80% prediction bands undercover load once summer or monsoon temperatures diverge from Dec 2024, while continuous hourly tables steadily eat database storage.",
+            "Drift checks compare 12 features (W₁/σ, KS, TVD, χ²) and auto-widen to 90% CQR intervals past 30% drift, while automated cleanup prunes telemetry, forecast, and anomaly tables older than 90 days.",
+        ),
+        (
+            "Noisy Anomaly Alerts & Dropped-Hour Leakage",
+            "Naive rolling windows shift across missing timestamps, single-model thresholds trigger false alarms, and independent national totals diverge from regional sub-grids.",
+            "Polars aligns series onto strict 1h intervals prior to .shift(1), alerts require Isolation Forest (−1) and 1.5×IQR bounds to fire together, and All India equals the sum of the 5 regional forecasts.",
+        ),
+    )
+    cards = "".join(
+        "<div class='tradeoff-card'>"
+        f"<div class='tradeoff-title'>{html.escape(title)}</div>"
+        "<div class='tradeoff-block'>"
+        f"<span class='tradeoff-tag tag-limit'>Constraint</span>{html.escape(problem)}"
+        "</div>"
+        "<div class='tradeoff-block'>"
+        f"<span class='tradeoff-tag tag-fix'>Workaround</span>{html.escape(solution)}"
+        "</div>"
+        "</div>"
+        for title, problem, solution in items
+    )
+    return f"<div class='tradeoff-grid'>{cards}</div>"
 
 
 def build_stack_summary_html() -> str:
     """Renders the System Stack Summary as a responsive, non-clipping semantic table."""
     rows = (
         (
+            "Orchestration & Keep-Alive",
+            "Cloudflare Workers, GitHub Actions, UptimeRobot",
+            "Deterministic 6h workflow_dispatch triggers, CI test & Playwright gates, 5-min deep health monitoring",
+        ),
+        (
             "Ingestion & Storage",
             "Open-Meteo, Pydantic v2, Supabase PostgreSQL",
-            "Weather-elastic telemetry, schema checks, RLS storage & 90-day cleanup",
+            "Weather-elastic simulation, schema checks, RLS least-privilege reads & automated 90-day cleanup",
         ),
         (
-            "Features & Models",
-            "Polars, LightGBM, Scikit-Learn Isolation Forest",
-            "26 causal features (.shift(1)), 72h quantile bounds, dual-trigger sentinel",
+            "Features & ML Engine",
+            "Polars, LightGBM, Scikit-Learn, TreeSHAP, SciPy",
+            "26 causal features (.shift(1)), conformal quantiles, dual-trigger sentinel & drift-widened intervals",
         ),
         (
-            "Explainability & Drift",
-            "TreeSHAP, SciPy (Wasserstein, KS, TVD, Chi-Square)",
-            "MW & outlier risk drivers, auto-widening from 80% to 90% CQR intervals",
-        ),
-        (
-            "Serving & Automation",
-            "GitHub Actions, FastAPI, Streamlit",
-            "6h batch snapshots, REST API, single-process UI with security headers",
+            "Web Serving & Edge DNS",
+            "FastAPI, Streamlit, Docker, Render, Cloudflare DNS",
+            "Precomputed DB snapshot serving, REST API, CSP security headers & bounded single-container RAM",
         ),
     )
     body_rows = "".join(
@@ -496,10 +523,10 @@ def build_stack_summary_html() -> str:
 def build_nerds_readme_cta_html() -> str:
     return (
         "<div class='readme-cta'>"
-        "<div><strong>Want the full deep dive?</strong> For detailed technical implementation, exact mathematical formulas, "
-        "feature schemas, database tables, and API specs, check "
-        "<a href='https://github.com/mahesh-kakde/grid-telemetry-engine/blob/main/README.md' "
-        "target='_blank' rel='noopener noreferrer'>README.md</a> on GitHub.</div>"
+        "<div><strong>Want the full engineering spec?</strong> Read exact feature formulas, SQL DDL &amp; RLS policies, "
+        "REST API endpoints, conformal calibration metrics, and local setup instructions in the repository root.</div>"
+        "<a class='readme-cta-btn' href='https://github.com/mahesh-kakde/grid-telemetry-engine/blob/main/README.md' "
+        "target='_blank' rel='noopener noreferrer'>Read README.md on GitHub</a>"
         "</div>"
     )
 

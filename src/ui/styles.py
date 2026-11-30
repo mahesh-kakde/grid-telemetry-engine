@@ -477,12 +477,16 @@ def get_app_css() -> str:
     }
 
     [data-testid="stDataFrame"] {
+        width: 100% !important;
+        max-width: 100% !important;
         margin: 0 !important;
         border-radius: var(--radius-card) !important;
         box-shadow: var(--shadow-card) !important;
         overflow: hidden !important;
     }
     [data-testid="stDataFrame"] > div {
+        width: 100% !important;
+        max-width: 100% !important;
         border-radius: var(--radius-card) !important;
         overflow: hidden !important;
     }
@@ -538,11 +542,20 @@ def get_app_css() -> str:
         white-space: pre-wrap;
         word-break: break-word;
     }
+    [data-testid="stMarkdownContainer"] table.stack-table,
     .stack-table {
         width: 100%;
+        margin: 0 !important;
+        border: none !important;
         border-collapse: collapse;
         table-layout: fixed;
     }
+    [data-testid="stMarkdownContainer"] table.stack-table tr,
+    .stack-table tr {
+        border: none !important;
+        background-color: transparent !important;
+    }
+    [data-testid="stMarkdownContainer"] table.stack-table thead th,
     .stack-table thead th {
         text-align: left;
         font-size: 11.5px;
@@ -550,24 +563,28 @@ def get_app_css() -> str:
         text-transform: uppercase;
         letter-spacing: 0.04em;
         color: var(--text-muted);
-        background-color: var(--bg-note);
+        background-color: var(--bg-note) !important;
         padding: 12px 18px;
-        border-bottom: 1px solid var(--border-subtle);
+        border: none !important;
+        border-bottom: 1px solid var(--border-subtle) !important;
     }
     .stack-table th:nth-child(1) { width: 20%; }
     .stack-table th:nth-child(2) { width: 34%; }
     .stack-table th:nth-child(3) { width: 46%; }
+    [data-testid="stMarkdownContainer"] table.stack-table tbody td,
     .stack-table tbody td {
         padding: 13px 18px;
-        border-bottom: 1px solid var(--border-subtle);
+        border: none !important;
+        border-bottom: 1px solid var(--border-subtle) !important;
         vertical-align: top;
         font-size: 13.5px;
         line-height: 1.5;
         color: var(--text-secondary);
         overflow-wrap: break-word;
     }
+    [data-testid="stMarkdownContainer"] table.stack-table tbody tr:last-child td,
     .stack-table tbody tr:last-child td {
-        border-bottom: none;
+        border-bottom: none !important;
     }
     .stack-table .stack-col-layer {
         font-weight: 600;
@@ -580,8 +597,8 @@ def get_app_css() -> str:
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
-        padding: 14px 18px;
+        gap: 16px;
+        padding: 16px 18px;
         border-radius: var(--radius-card);
         font-size: 13.5px;
         line-height: 1.5;
@@ -594,13 +611,23 @@ def get_app_css() -> str:
         color: var(--text-primary);
         font-weight: 600;
     }
-    .readme-cta a {
-        color: var(--accent-blue);
+    .readme-cta a.readme-cta-btn {
+        display: inline-flex;
+        align-items: center;
+        white-space: nowrap;
+        flex-shrink: 0;
+        background-color: var(--accent-blue);
+        color: #ffffff;
+        font-size: 13px;
         font-weight: 600;
+        padding: 8px 16px;
+        border-radius: 10px;
         text-decoration: none;
+        transition: background-color 0.15s ease;
     }
-    .readme-cta a:hover {
-        text-decoration: underline;
+    .readme-cta a.readme-cta-btn:hover {
+        background-color: var(--accent-blue-hover);
+        text-decoration: none;
     }
 
     .grid-3 {
@@ -615,6 +642,43 @@ def get_app_css() -> str:
         gap: 14px;
         margin: 0 !important;
     }
+    .tradeoff-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+        margin: 0 !important;
+    }
+    .tradeoff-card {
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border-hairline);
+        border-radius: var(--radius-card);
+        padding: 16px 18px;
+        box-shadow: var(--shadow-card);
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+    }
+    .tradeoff-title {
+        font-size: 15px;
+        font-weight: 650;
+        color: var(--text-primary);
+        line-height: 1.35;
+    }
+    .tradeoff-block {
+        font-size: 13px;
+        line-height: 1.54;
+        color: var(--text-secondary);
+    }
+    .tradeoff-tag {
+        display: inline-block;
+        font-size: 10.5px;
+        font-weight: 650;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        margin-right: 6px;
+    }
+    .tradeoff-tag.tag-limit { color: var(--status-warn-fg); }
+    .tradeoff-tag.tag-fix { color: var(--accent-blue); }
     .spec-card {
         background-color: var(--bg-surface);
         border: 1px solid var(--border-hairline);
@@ -784,12 +848,17 @@ def get_app_css() -> str:
     }
 
     /* calm apple-style loading windows, skeleton shimmers, and rerun indicators */
+    .skeleton-region-banner {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
     .loading-window {
         background-color: var(--bg-surface);
         border: 1px solid var(--border-hairline);
         border-radius: var(--radius-notice);
         padding: 12px 16px;
-        margin: 0.45rem 0 0.85rem 0;
+        margin: 0 0 0.25rem 0;
         box-shadow: var(--shadow-card);
     }
     .loading-head {
@@ -868,6 +937,23 @@ def get_app_css() -> str:
     .stApp [data-stale="true"] {
         transition: opacity 0.14s ease !important;
     }
+    div[data-testid="stVerticalBlock"].st-key-global_header_shell::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        bottom: 0;
+        height: 2px;
+        width: 0;
+        background-color: var(--accent-blue);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.15s ease;
+    }
+    .stApp:has([data-stale="true"]) div[data-testid="stVerticalBlock"].st-key-global_header_shell::after {
+        width: 36%;
+        opacity: 1;
+        animation: gte-progress-slide 1.15s ease-in-out infinite;
+    }
     @keyframes gte-progress-slide {
         0% { transform: translateX(-110%); }
         100% { transform: translateX(310%); }
@@ -879,6 +965,11 @@ def get_app_css() -> str:
     @media (prefers-reduced-motion: reduce) {
         .loading-bar-fill,
         .skeleton-line {
+            animation: none !important;
+        }
+        .stApp:has([data-stale="true"]) div[data-testid="stVerticalBlock"].st-key-global_header_shell::after {
+            width: 100% !important;
+            opacity: 0.75 !important;
             animation: none !important;
         }
     }
@@ -1118,6 +1209,13 @@ def get_app_css() -> str:
             gap: 4px;
             padding: 12px 14px;
         }
+        .tradeoff-grid {
+            grid-template-columns: 1fr;
+        }
+        .readme-cta {
+            flex-direction: column;
+            align-items: flex-start;
+        }
         .stack-table,
         .stack-table tbody,
         .stack-table tr,
@@ -1128,16 +1226,22 @@ def get_app_css() -> str:
         .stack-table thead {
             display: none;
         }
+        [data-testid="stMarkdownContainer"] table.stack-table tbody tr,
         .stack-table tbody tr {
-            padding: 12px 14px;
-            border-bottom: 1px solid var(--border-subtle);
+            padding: 14px 16px !important;
+            border: none !important;
+            border-bottom: 1px solid var(--border-subtle) !important;
+            background-color: transparent !important;
         }
+        [data-testid="stMarkdownContainer"] table.stack-table tbody tr:last-child,
         .stack-table tbody tr:last-child {
-            border-bottom: none;
+            border-bottom: none !important;
         }
+        [data-testid="stMarkdownContainer"] table.stack-table tbody td,
         .stack-table tbody td {
-            padding: 2px 0;
-            border-bottom: none;
+            padding: 3px 0 !important;
+            border: none !important;
+            background-color: transparent !important;
         }
         .stack-table tbody td::before {
             content: attr(data-label) ": ";

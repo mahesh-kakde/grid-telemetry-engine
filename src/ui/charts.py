@@ -204,6 +204,31 @@ def build_forecast_figure(
     return fig
 
 
+def _compute_shap_x_range(shap_vals: List[float]) -> List[float] | None:
+    if not shap_vals:
+        return None
+    lo = min(0.0, min(shap_vals))
+    hi = max(0.0, max(shap_vals))
+    span = max(hi - lo, 1.0)
+    if lo < 0.0 and hi > 0.0:
+        return [lo - span * 0.34, hi + span * 0.34]
+    if lo < 0.0:
+        return [lo - span * 0.38, span * 0.08]
+    return [-span * 0.06, hi + span * 0.38]
+
+
+def _resolve_shap_text_positions(shap_vals: List[float]) -> List[str]:
+    if not shap_vals:
+        return []
+    lo = min(0.0, min(shap_vals))
+    hi = max(0.0, max(shap_vals))
+    span = hi - lo
+    if span <= 1e-9:
+        return ["outside" for _ in shap_vals]
+    # Keep short/narrow bars labeled cleanly outside on mobile so white text never overhangs onto the canvas.
+    return ["inside" if abs(v) >= 0.56 * span else "outside" for v in shap_vals]
+
+
 def build_shap_figure(top_features: List[Dict[str, Any]], mode: str = "forecast") -> go.Figure:
     feature_codes = [f["feature"] for f in top_features]
     feature_names = [
@@ -216,6 +241,7 @@ def build_shap_figure(top_features: List[Dict[str, Any]], mode: str = "forecast"
         f"{v:+.3f} risk" if is_anomaly_mode else f"{v:+,.1f} MW"
         for v in shap_vals
     ]
+    text_positions = _resolve_shap_text_positions(shap_vals)
     hover_tpl = (
         "<b>%{y}</b><br>Anomaly Risk Shift: <b>%{x:+.3f}</b><extra></extra>"
         if is_anomaly_mode
@@ -236,7 +262,9 @@ def build_shap_figure(top_features: List[Dict[str, Any]], mode: str = "forecast"
             line=dict(width=0),
         ),
         text=bar_text,
-        textposition="auto",
+        textposition=text_positions,
+        textangle=0,
+        constraintext="none",
         insidetextanchor="middle",
         insidetextfont=dict(size=10.5, color="#ffffff"),
         outsidetextfont=dict(size=10.5, color="#1d1d1f"),
@@ -247,7 +275,7 @@ def build_shap_figure(top_features: List[Dict[str, Any]], mode: str = "forecast"
         template="plotly_white",
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="#ffffff",
-        margin=dict(l=126, r=44, t=22, b=54),
+        margin=dict(l=124, r=32, t=22, b=54),
         hovermode="closest",
         hoverlabel=_HOVER_LABEL_STYLE,
         xaxis=dict(
@@ -255,6 +283,7 @@ def build_shap_figure(top_features: List[Dict[str, Any]], mode: str = "forecast"
             title=x_title,
             title_font=dict(size=11, color="#6e6e73"),
             tickfont=dict(size=10, color="#6e6e73"),
+            range=_compute_shap_x_range(shap_vals),
             zeroline=True,
             zerolinecolor="#d2d2d7",
             zerolinewidth=1.5,
