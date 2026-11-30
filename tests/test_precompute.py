@@ -142,3 +142,60 @@ def test_precompute_region_guards_partial_post_warmup_drift(monkeypatch):
     assert drift["window_source"] == "baseline_fallback"
     assert drift["feature_metrics"]["sin_hour_k1"]["score"] == 0.0
     assert drift["drift_alarm"] is False
+
+
+def test_precompute_all_unified_operational_persistence_and_all_reports(tmp_path, monkeypatch):
+    from src.models import precompute as pc
+    from src.models import explainers as expl_mod
+    from src.models import infer_and_detect as inf
+
+    out_dir = tmp_path / "precomputed"
+    reports_dir = tmp_path / "reports"
+    captured = {"anomalies": [], "forecasts": [], "snapshots": [], "backfill": 0}
+
+    monkeypatch.setattr(inf, "fetch_telemetry_window_from_db", lambda *a, **kw: None)
+    monkeypatch.setattr(inf, "fetch_weather_forecast_map", lambda *a, **kw: {})
+    monkeypatch.setattr(
+        expl_mod,
+        "persist_anomaly_events_to_supabase",
+        lambda evs, db_url: captured["anomalies"].extend(evs) or len(evs),
+    )
+    monkeypatch.setattr(
+        inf,
+        "persist_forecasts_to_supabase",
+        lambda fcs, db_url: captured["forecasts"].extend(fcs) or len(fcs),
+    )
+    monkeypatch.setattr(
+        inf,
+        "backfill_forecast_actuals",
+        lambda db_url: captured.__setitem__("backfill", captured["backfill"] + 1) or 0,
+    )
+    monkeypatch.setattr(
+        pc,
+        "persist_precomputed_snapshots_to_supabase",
+        lambda snaps, db_url: captured["snapshots"].extend(snaps) or len(snaps),
+    )
+
+    saved = pc.precompute_all(
+        output_dir=str(out_dir),
+        db_url="postgresql://mock:mock@localhost:5432/mock",
+        use_live_weather=False,
+        persist_operational=True,
+        reports_dir=str(reports_dir),
+    )
+    assert set(saved.keys()) == set(REGIONS)
+    assert len(captured["snapshots"]) == len(REGIONS)
+    assert len(captured["forecasts"]) == len(REGIONS) * 72
+    assert len(captured["anomalies"]) >= len(REGIONS)
+    assert captured["backfill"] == 1
+
+    # all 6 standalone HTML drift reports are written and kept in sync
+    for reg in REGIONS:
+        rep_name = "drift_report.html" if reg == "ALL_INDIA" else f"drift_report_{reg}.html"
+        assert (reports_dir / rep_name).exists()
+
+    # ALL_INDIA forecasts in model_forecasts match sum of sub-regions identically to snapshot
+    by_reg_fcs = {reg: [f for f in captured["forecasts"] if f["region"] == reg] for reg in REGIONS}
+    for h in range(72):
+        sub_sum = sum(by_reg_fcs[r][h]["forecast_p50"] for r in inf.SUB_REGIONS)
+        assert abs(by_reg_fcs["ALL_INDIA"][h]["forecast_p50"] - sub_sum) <= 1e-4

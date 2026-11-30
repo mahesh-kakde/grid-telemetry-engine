@@ -24,6 +24,7 @@ jobs:
         with:
           python-version: '3.12'
           cache: 'pip'
+          cache-dependency-path: 'requirements-pipeline.txt'
 
       - name: Verify Database Secret Configured
         env:
@@ -34,10 +35,10 @@ jobs:
             exit 1
           fi
 
-      - name: Install Runtime Dependencies
+      - name: Install Pipeline Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements-pipeline.txt
 
       - name: Ingest Live Weather & Calibrated Telemetry to Supabase
         env:
@@ -45,18 +46,12 @@ jobs:
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
         run: python -m src.ingestion.fetch_telemetry
 
-      - name: Generate Multi-Horizon Forecasts & Detect Anomalies
-        env:
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-          ARTIFACTS_PATH: "artifacts"
-        run: python -m src.models.infer_and_detect
-
-      - name: Evaluate Drift & Publish Live Dashboard Snapshots to Supabase
+      - name: Score Anomalies, Forecast 72h, Evaluate Drift & Publish Snapshots
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           ARTIFACTS_PATH: "artifacts"
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
-        run: python -m src.models.precompute
+        run: python -m src.models.precompute --persist-operational
 
       - name: Prune Expired Database Records (90-Day Retention)
         env:

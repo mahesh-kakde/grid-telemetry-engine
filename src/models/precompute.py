@@ -201,6 +201,22 @@ def load_precomputed_drift(region: str, output_dir: str = DEFAULT_PRECOMPUTED_DI
     return data["drift_summary"]
 
 
+def _serialize_forecasts(raw_forecasts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [
+        {
+            "target_timestamp_utc": fc["target_timestamp_utc"].isoformat()
+            if isinstance(fc["target_timestamp_utc"], (datetime, pd.Timestamp))
+            else str(fc["target_timestamp_utc"]),
+            "region": fc["region"],
+            "forecast_p10": round(float(fc["forecast_p10"]), 2),
+            "forecast_p50": round(float(fc["forecast_p50"]), 2),
+            "forecast_p90": round(float(fc["forecast_p90"]), 2),
+            "model_version": fc.get("model_version", MODEL_VERSION),
+        }
+        for fc in raw_forecasts
+    ]
+
+
 def precompute_region(
     region: str,
     bundle: Any,
@@ -208,17 +224,16 @@ def precompute_region(
     feature_cols: Optional[List[str]] = None,
     db_url: Optional[str] = None,
     use_live_weather: Optional[bool] = None,
+    include_operational: bool = False,
 ) -> Dict[str, Any]:
     # precalculates 72h forecast, nominal anomaly, and drift metrics for single region
-    import numpy as np
     from src.features.build_features import compute_telemetry_features
     from src.models.load_artifacts import load_reference_baseline, resolve_calendar_timezone
     from src.models.infer_and_detect import (
+        evaluate_and_collect_anomaly_events,
         fetch_live_or_baseline_history,
         fetch_weather_forecast_map,
         generate_72h_multi_step_forecast,
-        predict_quantiles,
-        detect_structural_anomalies_detailed,
     )
     from src.monitoring.drift_check import (
         evaluate_feature_drift,
@@ -273,36 +288,23 @@ def precompute_region(
         widened=widened,
         weather_forecast_map=wx_map,
     )
-    serialized_forecasts = [
-        {
-            "target_timestamp_utc": fc["target_timestamp_utc"].isoformat()
-            if isinstance(fc["target_timestamp_utc"], (datetime, pd.Timestamp))
-            else str(fc["target_timestamp_utc"]),
-            "region": fc["region"],
-            "forecast_p10": round(float(fc["forecast_p10"]), 2),
-            "forecast_p50": round(float(fc["forecast_p50"]), 2),
-            "forecast_p90": round(float(fc["forecast_p90"]), 2),
-            "model_version": fc.get("model_version", MODEL_VERSION),
-        }
-        for fc in raw_forecasts
-    ]
+    serialized_forecasts = _serialize_forecasts(raw_forecasts)
 
-    # 3. latest observation anomaly scoring and top-3 shap drivers
-    feature_row = curr_feat_df.iloc[-1]
-    features_df = pd.DataFrame([feature_row[bundle.feature_columns]])
-    p10, p50, p90 = predict_quantiles(features_df, region, bundle, widened=widened)
-    actual_demand = float(feature_row["demand_mw"])
-    scores, is_structural, trigger_b, trigger_a = detect_structural_anomalies_detailed(
-        X=features_df,
-        y_actual=np.array([actual_demand]),
-        p10=p10,
-        p50=p50,
-        p90=p90,
+    # 3. anomaly scoring (full 48h batch when operational persistence requested, else latest row)
+    tail_hours = 48 if (include_operational and target_db) else 1
+    eval_res = evaluate_and_collect_anomaly_events(
+        curr_feat_df,
         region=region,
         bundle=bundle,
+        explainer=explainer,
+        widened=widened,
+        tail_hours=tail_hours,
+        collect_events=True,
     )
+    feature_row = eval_res["eval_window"].iloc[-1]
+    actual_demand = float(eval_res["y"][-1])
     top_shap = explainer.explain_anomaly_point(feature_row, region, top_k=3)
-    anomaly_shap = explainer.explain_anomaly_score(
+    anomaly_shap = eval_res["latest_anomaly_shap"] or explainer.explain_anomaly_score(
         feature_row, region, actual_demand_mw=actual_demand, top_k=3
     )
     obs_ts = feature_row.get("timestamp_utc")
@@ -311,18 +313,18 @@ def precompute_region(
         "region": region,
         "timestamp_utc": obs_iso,
         "actual_demand_mw": round(actual_demand, 2),
-        "predicted_p10_mw": round(float(p10[0]), 2),
-        "predicted_p50_mw": round(float(p50[0]), 2),
-        "predicted_p90_mw": round(float(p90[0]), 2),
-        "anomaly_score": round(float(scores[0]), 4),
-        "isolation_outlier": bool(trigger_a[0]),
-        "is_structural": bool(is_structural[0]),
-        "residual_breach": bool(trigger_b[0]),
+        "predicted_p10_mw": round(float(eval_res["p10"][-1]), 2),
+        "predicted_p50_mw": round(float(eval_res["p50"][-1]), 2),
+        "predicted_p90_mw": round(float(eval_res["p90"][-1]), 2),
+        "anomaly_score": round(float(eval_res["iso_scores"][-1]), 4),
+        "isolation_outlier": bool(eval_res["trigger_a"][-1]),
+        "is_structural": bool(eval_res["is_structural"][-1]),
+        "residual_breach": bool(eval_res["trigger_b"][-1]),
         "top_shap_features": top_shap,
         "anomaly_shap_features": anomaly_shap,
     }
 
-    return {
+    snapshot: Dict[str, Any] = {
         "region": region,
         "model_version": MODEL_VERSION,
         "generated_at": generated_at,
@@ -333,6 +335,10 @@ def precompute_region(
         "drift_summary": drift_summary,
         "drift_report_html": drift_report_html,
     }
+    if include_operational:
+        snapshot["_raw_forecasts"] = raw_forecasts
+        snapshot["_operational_events"] = eval_res["events"]
+    return snapshot
 
 
 def persist_precomputed_snapshots_to_supabase(
@@ -416,17 +422,41 @@ def _dispatch_drift_alert_webhook(
         logger.warning(f"failed to dispatch consolidated drift webhook: {exc}")
 
 
+def _write_static_drift_reports(
+    snapshots: List[Dict[str, Any]],
+    reports_dir: str,
+) -> None:
+    os.makedirs(reports_dir, exist_ok=True)
+    for snap in snapshots:
+        html_body = snap.get("drift_report_html")
+        if not html_body:
+            continue
+        reg = snap["region"]
+        filename = "drift_report.html" if reg == "ALL_INDIA" else f"drift_report_{reg}.html"
+        report_path = os.path.join(reports_dir, filename)
+        with open(report_path, "w", encoding="utf-8") as f:
+            f.write(html_body)
+        logger.info(f"updated standalone drift report: {report_path}")
+
+
 def precompute_all(
     output_dir: str = DEFAULT_PRECOMPUTED_DIR,
     regions: Optional[List[str]] = None,
     db_url: Optional[str] = None,
     use_live_weather: Optional[bool] = None,
     alert_webhook_url: Optional[str] = None,
+    persist_operational: bool = False,
+    reports_dir: Optional[str] = None,
 ) -> Dict[str, str]:
-    # executes batch precomputations across all designated regions
+    # executes batch precomputations across all designated regions (and optional operational persistence)
     from src.models.load_artifacts import ModelArtifactsBundle, load_feature_columns
-    from src.models.explainers import AnomalySHAPExplainer
-    from src.models.infer_and_detect import SUB_REGIONS, reconcile_all_india_forecasts
+    from src.models.explainers import AnomalySHAPExplainer, persist_anomaly_events_to_supabase
+    from src.models.infer_and_detect import (
+        SUB_REGIONS,
+        backfill_forecast_actuals,
+        persist_forecasts_to_supabase,
+        reconcile_all_india_forecasts,
+    )
 
     os.makedirs(output_dir, exist_ok=True)
     target_regions = regions or REGIONS
@@ -439,24 +469,44 @@ def precompute_all(
 
     saved_paths: Dict[str, str] = {}
     snapshots_by_region: Dict[str, Dict[str, Any]] = {}
+    raw_forecasts_by_region: Dict[str, List[Dict[str, Any]]] = {}
+    operational_events: List[Dict[str, Any]] = []
 
     for region in target_regions:
-        snapshots_by_region[region] = precompute_region(
+        snap = precompute_region(
             region,
             bundle,
             explainer,
             feature_cols=feature_cols,
             db_url=target_db,
             use_live_weather=use_live_weather,
+            include_operational=persist_operational,
         )
+        if persist_operational:
+            raw_fcs = snap.pop("_raw_forecasts", [])
+            if raw_fcs:
+                raw_forecasts_by_region[region] = raw_fcs
+            operational_events.extend(snap.pop("_operational_events", []))
+        snapshots_by_region[region] = snap
 
     if "ALL_INDIA" in snapshots_by_region and all(r in snapshots_by_region for r in SUB_REGIONS):
-        sub_forecasts = {r: snapshots_by_region[r]["forecasts"] for r in SUB_REGIONS}
-        snapshots_by_region["ALL_INDIA"]["forecasts"] = reconcile_all_india_forecasts(
-            snapshots_by_region["ALL_INDIA"]["forecasts"],
-            sub_forecasts,
-            round_digits=2,
-        )
+        if persist_operational and "ALL_INDIA" in raw_forecasts_by_region and all(
+            r in raw_forecasts_by_region for r in SUB_REGIONS
+        ):
+            raw_forecasts_by_region["ALL_INDIA"] = reconcile_all_india_forecasts(
+                raw_forecasts_by_region["ALL_INDIA"],
+                raw_forecasts_by_region,
+            )
+            snapshots_by_region["ALL_INDIA"]["forecasts"] = _serialize_forecasts(
+                raw_forecasts_by_region["ALL_INDIA"]
+            )
+        else:
+            sub_forecasts = {r: snapshots_by_region[r]["forecasts"] for r in SUB_REGIONS}
+            snapshots_by_region["ALL_INDIA"]["forecasts"] = reconcile_all_india_forecasts(
+                snapshots_by_region["ALL_INDIA"]["forecasts"],
+                sub_forecasts,
+                round_digits=2,
+            )
 
     snapshots_for_db: List[Dict[str, Any]] = []
     for region in target_regions:
@@ -470,11 +520,17 @@ def precompute_all(
         saved_paths[region] = out_path
         logger.info(f"saved precomputed artifact: {out_path}")
 
-        if region == "ALL_INDIA" and full_snap.get("drift_report_html"):
-            os.makedirs(os.path.dirname(DEFAULT_HTML_REPORT_PATH), exist_ok=True)
-            with open(DEFAULT_HTML_REPORT_PATH, "w", encoding="utf-8") as f:
-                f.write(full_snap["drift_report_html"])
-            logger.info(f"updated standalone drift report: {DEFAULT_HTML_REPORT_PATH}")
+    resolved_reports_dir = (
+        reports_dir
+        if reports_dir is not None
+        else (
+            os.path.dirname(DEFAULT_HTML_REPORT_PATH)
+            if os.path.abspath(output_dir) == os.path.abspath(DEFAULT_PRECOMPUTED_DIR)
+            else None
+        )
+    )
+    if resolved_reports_dir:
+        _write_static_drift_reports(snapshots_for_db, resolved_reports_dir)
 
     # export manifest index
     manifest_path = os.path.join(output_dir, "manifest.json")
@@ -488,6 +544,13 @@ def precompute_all(
         json.dump(manifest_data, f, indent=2)
 
     if target_db:
+        if persist_operational:
+            all_raw_forecasts = [
+                fc for reg in target_regions for fc in raw_forecasts_by_region.get(reg, [])
+            ]
+            persist_anomaly_events_to_supabase(operational_events, target_db)
+            persist_forecasts_to_supabase(all_raw_forecasts, target_db)
+            backfill_forecast_actuals(target_db)
         persist_precomputed_snapshots_to_supabase(snapshots_for_db, target_db)
 
     _dispatch_drift_alert_webhook(snapshots_for_db, alert_webhook_url=alert_webhook_url)
@@ -501,6 +564,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="batch precompute forecasts, anomaly states, and drift metrics")
     parser.add_argument("--output-dir", default=DEFAULT_PRECOMPUTED_DIR, help="directory for serialized artifacts")
     parser.add_argument("--regions", nargs="*", default=None, help="target regional grid codes")
+    parser.add_argument(
+        "--persist-operational",
+        action="store_true",
+        help="also persist telemetry_anomalies, model_forecasts, and realized actual backfills to supabase",
+    )
     args = parser.parse_args()
 
-    precompute_all(output_dir=args.output_dir, regions=args.regions)
+    precompute_all(
+        output_dir=args.output_dir,
+        regions=args.regions,
+        persist_operational=args.persist_operational,
+    )

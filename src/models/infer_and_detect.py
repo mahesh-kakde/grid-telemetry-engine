@@ -44,23 +44,17 @@ def enforce_quantile_monotonicity(
     return sorted_stacked[:, 0], sorted_stacked[:, 1], sorted_stacked[:, 2]
 
 
-def predict_quantiles(
-    X: pd.DataFrame,
+def _predict_quantiles_array(
+    features_array: np.ndarray,
     region: str,
-    bundle: Optional[ModelArtifactsBundle] = None,
+    bundle: ModelArtifactsBundle,
     widened: bool = False,
     horizon_step: Optional[int] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    # produces conformal-calibrated quantile demand forecasts with monotonicity enforcement
-    if bundle is None:
-        bundle = ModelArtifactsBundle()
-
-    feature_cols = bundle.feature_columns
-    features_subset = X[feature_cols].astype(float)
-
-    p10_raw = bundle.lgb_models[region][0.10].predict(features_subset)
-    p50_raw = bundle.lgb_models[region][0.50].predict(features_subset)
-    p90_raw = bundle.lgb_models[region][0.90].predict(features_subset)
+    # runs quantile boosters on a pre-aligned 2d float array and applies cqr calibration + sorting
+    p10_raw = bundle.lgb_models[region][0.10].predict(features_array)
+    p50_raw = bundle.lgb_models[region][0.50].predict(features_array)
+    p90_raw = bundle.lgb_models[region][0.90].predict(features_array)
 
     cal = getattr(bundle, "quantile_calibration", {}).get(region, {})
     margin_key = "cqr_margin_90" if widened else "cqr_margin_80"
@@ -77,6 +71,30 @@ def predict_quantiles(
 
     p10, p50, p90 = enforce_quantile_monotonicity(p10_cal, p50_raw, p90_cal)
     return p10, p50, p90
+
+
+def predict_quantiles(
+    X: pd.DataFrame | np.ndarray,
+    region: str,
+    bundle: Optional[ModelArtifactsBundle] = None,
+    widened: bool = False,
+    horizon_step: Optional[int] = None,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    # produces conformal-calibrated quantile demand forecasts with monotonicity enforcement
+    if bundle is None:
+        bundle = ModelArtifactsBundle()
+
+    if isinstance(X, pd.DataFrame):
+        features_array = X[bundle.feature_columns].to_numpy(dtype=float)
+    else:
+        features_array = np.asarray(X, dtype=float)
+    return _predict_quantiles_array(
+        features_array,
+        region=region,
+        bundle=bundle,
+        widened=widened,
+        horizon_step=horizon_step,
+    )
 
 
 def _build_anomaly_feature_matrix(
@@ -416,6 +434,7 @@ def generate_72h_multi_step_forecast(
 
     weather_map = weather_forecast_map or {}
     feature_cols = bundle.feature_columns
+    X_step = np.empty((1, len(feature_cols)), dtype=float)
     cal_tz = resolve_calendar_timezone(getattr(bundle, "quantile_calibration", None), region)
     cal_offset = IST_OFFSET if cal_tz == "Asia/Kolkata" else timedelta(0)
     forecasts: List[Dict[str, Any]] = []
@@ -470,7 +489,8 @@ def generate_72h_multi_step_forecast(
             "temp_delta_24h": temp - temp_hist[-24],
             "rh_delta_24h": rh - rh_hist[-24],
         }
-        X_step = pd.DataFrame([[row_feats[c] for c in feature_cols]], columns=feature_cols)
+        for col_idx, col_name in enumerate(feature_cols):
+            X_step[0, col_idx] = row_feats[col_name]
         p10, p50, p90 = predict_quantiles(X_step, region, bundle, widened=widened, horizon_step=step)
 
         forecasts.append({
@@ -641,6 +661,67 @@ def backfill_forecast_actuals(db_url: str) -> int:
         conn.close()
 
 
+def evaluate_and_collect_anomaly_events(
+    feat_df: pd.DataFrame,
+    region: str,
+    bundle: ModelArtifactsBundle,
+    explainer: Any,
+    widened: bool = False,
+    tail_hours: int = 48,
+    collect_events: bool = True,
+) -> Dict[str, Any]:
+    """Evaluates trailing feature rows for anomalies and collects DB-ready flagged/latest events."""
+    eval_window = feat_df.tail(tail_hours).copy()
+    X = eval_window[bundle.feature_columns]
+    y = eval_window["demand_mw"].to_numpy()
+
+    p10, p50, p90 = predict_quantiles(X, region, bundle, widened=widened)
+    iso_scores, is_structural, trigger_b, trigger_a = detect_structural_anomalies_detailed(
+        X, y, p10, p50, p90, region, bundle
+    )
+
+    events: List[Dict[str, Any]] = []
+    latest_shap: Optional[List[Dict[str, Any]]] = None
+    last_idx = len(eval_window) - 1
+    if collect_events and last_idx >= 0:
+        flagged_indices = np.where(is_structural | trigger_b)[0]
+        indices_to_persist = sorted(set(flagged_indices.tolist() + [last_idx]))
+        for idx_pos in indices_to_persist:
+            row_s = eval_window.iloc[idx_pos]
+            ts_val = row_s.get("timestamp_utc") or datetime.now(timezone.utc)
+            anomaly_shap = explainer.explain_anomaly_score(
+                row_s, region, actual_demand_mw=float(y[idx_pos]), top_k=3
+            )
+            if idx_pos == last_idx:
+                latest_shap = anomaly_shap
+            events.append({
+                "timestamp_utc": ts_val,
+                "region": region,
+                "actual_demand_mw": float(y[idx_pos]),
+                "predicted_p10_mw": float(p10[idx_pos]),
+                "predicted_p50_mw": float(p50[idx_pos]),
+                "predicted_p90_mw": float(p90[idx_pos]),
+                "anomaly_score": float(iso_scores[idx_pos]),
+                "is_structural": bool(is_structural[idx_pos]),
+                "residual_breach": bool(trigger_b[idx_pos]),
+                "top_shap_features": anomaly_shap,
+            })
+
+    return {
+        "eval_window": eval_window,
+        "y": y,
+        "p10": p10,
+        "p50": p50,
+        "p90": p90,
+        "iso_scores": iso_scores,
+        "is_structural": is_structural,
+        "trigger_b": trigger_b,
+        "trigger_a": trigger_a,
+        "latest_anomaly_shap": latest_shap,
+        "events": events,
+    }
+
+
 def run_inference_and_detection() -> Dict[str, Any]:
     # batch execution runner invoked by scheduled etl pipeline
     from src.models.explainers import AnomalySHAPExplainer, persist_anomaly_events_to_supabase
@@ -677,14 +758,18 @@ def run_inference_and_detection() -> Dict[str, Any]:
         drift_res = evaluate_feature_drift(baseline_ref, drift_obs_df)
         widened = bool(drift_res.get("drift_alarm", False))
 
-        eval_window = ref_pd.tail(48).copy()
-        X = eval_window[bundle.feature_columns]
-        y = eval_window["demand_mw"].to_numpy()
-
-        p10, p50, p90 = predict_quantiles(X, region, bundle, widened=widened)
-        iso_scores, is_structural, trigger_b = detect_structural_anomalies(
-            X, y, p10, p50, p90, region, bundle
+        eval_res = evaluate_and_collect_anomaly_events(
+            ref_pd,
+            region=region,
+            bundle=bundle,
+            explainer=explainer,
+            widened=widened,
+            tail_hours=48,
+            collect_events=bool(db_url),
         )
+        y = eval_res["y"]
+        p50 = eval_res["p50"]
+        is_structural = eval_res["is_structural"]
 
         n_anomalies = int(np.sum(is_structural))
         logger.info(
@@ -699,28 +784,7 @@ def run_inference_and_detection() -> Dict[str, Any]:
         }
 
         if db_url:
-            flagged_indices = np.where(is_structural | trigger_b)[0]
-            # always store latest nominal/alert state plus any flagged events
-            indices_to_persist = sorted(set(flagged_indices.tolist() + [len(eval_window) - 1]))
-            for idx_pos in indices_to_persist:
-                row_s = eval_window.iloc[idx_pos]
-                ts_val = row_s.get("timestamp_utc") or datetime.now(timezone.utc)
-                anomaly_shap = explainer.explain_anomaly_score(
-                    row_s, region, actual_demand_mw=float(y[idx_pos]), top_k=3
-                )
-                all_anomaly_events.append({
-                    "timestamp_utc": ts_val,
-                    "region": region,
-                    "actual_demand_mw": float(y[idx_pos]),
-                    "predicted_p10_mw": float(p10[idx_pos]),
-                    "predicted_p50_mw": float(p50[idx_pos]),
-                    "predicted_p90_mw": float(p90[idx_pos]),
-                    "anomaly_score": float(iso_scores[idx_pos]),
-                    "is_structural": bool(is_structural[idx_pos]),
-                    "residual_breach": bool(trigger_b[idx_pos]),
-                    "top_shap_features": anomaly_shap,
-                })
-
+            all_anomaly_events.extend(eval_res["events"])
             wx_map = fetch_weather_forecast_map(region, forecast_days=4)
             forecasts = generate_72h_multi_step_forecast(
                 df_history,

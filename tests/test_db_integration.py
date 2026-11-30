@@ -39,6 +39,7 @@ def test_sql_schemas_and_container_ci_contracts():
 
     req_txt = _read_repo_file("requirements.txt").lower()
     req_dev_txt = _read_repo_file("requirements-dev.txt").lower()
+    req_pipe_txt = _read_repo_file("requirements-pipeline.txt").lower()
     dockerfile = _read_repo_file("Dockerfile")
     start_sh = _read_repo_file("start.sh")
     render_yaml = _read_repo_file("render.yaml")
@@ -46,13 +47,19 @@ def test_sql_schemas_and_container_ci_contracts():
 
     assert "pytest" not in req_txt
     assert "pytest" in req_dev_txt
+    for ui_pkg in ("streamlit", "fastapi", "uvicorn", "plotly"):
+        assert ui_pkg not in req_pipe_txt
+    for core_pkg in ("polars", "lightgbm", "shap", "scikit-learn", "psycopg2-binary"):
+        assert core_pkg in req_pipe_txt
     assert "/_stcore/health" not in dockerfile
     assert "/health" in dockerfile
     assert "${PORT:-7860}" in start_sh
     assert "${PORT:-7860}/health" in dockerfile
     assert "healthCheckPath: /health" in render_yaml
     assert "python -m src.monitoring.drift_check" not in ingest_yml
-    assert "python -m src.models.precompute" in ingest_yml
+    assert "python -m src.models.infer_and_detect" not in ingest_yml
+    assert "python -m src.models.precompute --persist-operational" in ingest_yml
+    assert "requirements-pipeline.txt" in ingest_yml
 
 
 def test_precompute_dispatches_consolidated_drift_webhook(monkeypatch):
@@ -99,6 +106,29 @@ def test_db_read_helpers_enforce_statement_timeout():
         executed = [call.args[0] for call in mock_cursor.execute.call_args_list]
         assert any("SET LOCAL statement_timeout = 5000;" in sql for sql in executed)
         mock_conn.close.assert_called_once()
+
+
+def test_persist_telemetry_upsert_guards_against_noop_updates():
+    from unittest.mock import MagicMock, patch
+    from src.ingestion.schemas import GridRegion, RawGridRecord
+    from src.ingestion.fetch_telemetry import persist_telemetry_to_supabase
+
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+    rec = RawGridRecord(
+        timestamp_utc=datetime(2026, 11, 30, 0, 0, tzinfo=timezone.utc),
+        region=GridRegion.NR,
+        demand_mw=42000.0,
+        frequency_hz=50.0,
+    )
+    with patch("psycopg2.connect", return_value=mock_conn), patch(
+        "src.ingestion.fetch_telemetry.execute_values"
+    ) as spy_exec:
+        persist_telemetry_to_supabase([rec], [], "postgresql://mock:mock@localhost:5432/mock")
+
+    sql_sent = spy_exec.call_args.args[1]
+    assert "IS DISTINCT FROM" in sql_sent
 
 
 @pytest.mark.skipif(

@@ -13,5 +13,6 @@ tests/
 *.log
 audit_report.md
 requirements-dev.txt
+requirements-pipeline.txt
 .coverage
 htmlcov/

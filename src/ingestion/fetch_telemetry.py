@@ -352,7 +352,13 @@ def persist_telemetry_to_supabase(
             temperature_2m = COALESCE(EXCLUDED.temperature_2m, regional_telemetry.temperature_2m),
             relative_humidity_2m = COALESCE(EXCLUDED.relative_humidity_2m, regional_telemetry.relative_humidity_2m),
             surface_solar_radiation = COALESCE(EXCLUDED.surface_solar_radiation, regional_telemetry.surface_solar_radiation),
-            wind_speed_100m = COALESCE(EXCLUDED.wind_speed_100m, regional_telemetry.wind_speed_100m);
+            wind_speed_100m = COALESCE(EXCLUDED.wind_speed_100m, regional_telemetry.wind_speed_100m)
+        WHERE regional_telemetry.demand_mw IS DISTINCT FROM EXCLUDED.demand_mw
+           OR regional_telemetry.frequency_hz IS DISTINCT FROM COALESCE(EXCLUDED.frequency_hz, regional_telemetry.frequency_hz)
+           OR regional_telemetry.temperature_2m IS DISTINCT FROM COALESCE(EXCLUDED.temperature_2m, regional_telemetry.temperature_2m)
+           OR regional_telemetry.relative_humidity_2m IS DISTINCT FROM COALESCE(EXCLUDED.relative_humidity_2m, regional_telemetry.relative_humidity_2m)
+           OR regional_telemetry.surface_solar_radiation IS DISTINCT FROM COALESCE(EXCLUDED.surface_solar_radiation, regional_telemetry.surface_solar_radiation)
+           OR regional_telemetry.wind_speed_100m IS DISTINCT FROM COALESCE(EXCLUDED.wind_speed_100m, regional_telemetry.wind_speed_100m);
     """
 
     try:
