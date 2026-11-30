@@ -538,6 +538,44 @@ def get_app_css() -> str:
         white-space: pre-wrap;
         word-break: break-word;
     }
+    .stack-table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+    }
+    .stack-table thead th {
+        text-align: left;
+        font-size: 11.5px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--text-muted);
+        background-color: var(--bg-note);
+        padding: 12px 18px;
+        border-bottom: 1px solid var(--border-subtle);
+    }
+    .stack-table th:nth-child(1) { width: 20%; }
+    .stack-table th:nth-child(2) { width: 34%; }
+    .stack-table th:nth-child(3) { width: 46%; }
+    .stack-table tbody td {
+        padding: 13px 18px;
+        border-bottom: 1px solid var(--border-subtle);
+        vertical-align: top;
+        font-size: 13.5px;
+        line-height: 1.5;
+        color: var(--text-secondary);
+        overflow-wrap: break-word;
+    }
+    .stack-table tbody tr:last-child td {
+        border-bottom: none;
+    }
+    .stack-table .stack-col-layer {
+        font-weight: 600;
+        color: var(--text-primary);
+    }
+    .stack-table .stack-col-tech {
+        color: var(--text-primary);
+    }
     .readme-cta {
         display: flex;
         align-items: center;
@@ -610,14 +648,20 @@ def get_app_css() -> str:
         justify-content: center;
         width: 16px;
         height: 16px;
+        padding: 0;
+        margin: 0;
         border-radius: 50%;
         background-color: #f2f2f7;
         border: 1px solid var(--border-hairline);
         color: var(--text-secondary);
+        font-family: inherit;
         font-size: 10.5px;
         font-weight: 600;
         cursor: pointer;
         outline: none;
+        appearance: none;
+        -webkit-appearance: none;
+        -webkit-tap-highlight-color: transparent;
         position: relative;
         vertical-align: middle;
         line-height: 1;
@@ -896,6 +940,15 @@ def get_app_css() -> str:
             border-radius: 10px !important;
             justify-content: center !important;
         }
+        .info-tip:hover::after,
+        .info-tip:focus::after,
+        .info-tip:focus-visible::after,
+        .info-tip:active::after {
+            left: auto;
+            right: -6px;
+            transform: none;
+            width: min(240px, 44vw);
+        }
     }
 
     @media (max-width: 768px) {
@@ -1065,6 +1118,36 @@ def get_app_css() -> str:
             gap: 4px;
             padding: 12px 14px;
         }
+        .stack-table,
+        .stack-table tbody,
+        .stack-table tr,
+        .stack-table td {
+            display: block;
+            width: 100%;
+        }
+        .stack-table thead {
+            display: none;
+        }
+        .stack-table tbody tr {
+            padding: 12px 14px;
+            border-bottom: 1px solid var(--border-subtle);
+        }
+        .stack-table tbody tr:last-child {
+            border-bottom: none;
+        }
+        .stack-table tbody td {
+            padding: 2px 0;
+            border-bottom: none;
+        }
+        .stack-table tbody td::before {
+            content: attr(data-label) ": ";
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            color: var(--text-muted);
+            margin-right: 4px;
+        }
         .notice-bar {
             flex-direction: column;
             align-items: flex-start;
@@ -1107,11 +1190,13 @@ def get_app_css() -> str:
             grid-template-columns: 1fr;
         }
         .info-tip:hover::after,
-        .info-tip:focus::after {
+        .info-tip:focus::after,
+        .info-tip:focus-visible::after,
+        .info-tip:active::after {
             left: auto;
             right: -6px;
             transform: none;
-            width: min(220px, 76vw);
+            width: min(240px, 78vw);
         }
     }
     </style>

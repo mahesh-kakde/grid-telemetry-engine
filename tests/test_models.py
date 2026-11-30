@@ -125,7 +125,7 @@ def test_detect_structural_anomalies_dual_trigger_logic(artifacts_bundle):
 
     # case 1: extreme physical demand breach (+200,000 mw above envelope)
     extreme_spike = p90 + (1.5 * (p90 - p10)) + 200000.0
-    scores, is_structural, trigger_b = detect_structural_anomalies(
+    _, _, trigger_b = detect_structural_anomalies(
         X=df_base,
         y_actual=extreme_spike,
         p10=p10,
@@ -226,7 +226,7 @@ def test_extreme_shock_fires_both_dual_triggers(artifacts_bundle):
     p10, p50, p90 = predict_quantiles(X, "ALL_INDIA", artifacts_bundle)
 
     extreme_shock = p90 + 150000.0
-    scores, is_structural, trigger_b = detect_structural_anomalies(
+    _, is_structural, trigger_b = detect_structural_anomalies(
         X=X,
         y_actual=extreme_shock,
         p10=p10,
@@ -246,7 +246,7 @@ def test_detect_structural_anomalies_detailed_exposes_gate1_outlier(artifacts_bu
     p10, p50, p90 = predict_quantiles(df_base, "NR", artifacts_bundle)
 
     # nominal median should not trigger Gate 1 or Gate 2
-    scores_nom, struct_nom, trig_b_nom, trig_a_nom = detect_structural_anomalies_detailed(
+    _, struct_nom, trig_b_nom, trig_a_nom = detect_structural_anomalies_detailed(
         X=df_base, y_actual=p50, p10=p10, p50=p50, p90=p90, region="NR", bundle=artifacts_bundle
     )
     assert len(trig_a_nom) == len(df_base)

@@ -265,12 +265,12 @@ def render_not_found_html(favicon_href: Optional[str] = None) -> str:
 
 
 def format_info_tip(tip: str, tip_right: bool = False) -> str:
-    """Renders keyboard-focusable, ARIA-labeled tooltip trigger HTML."""
+    """Renders keyboard-focusable, touch-friendly, ARIA-labeled tooltip trigger HTML."""
     escaped_tip = html.escape(tip, quote=True)
     extra_cls = " tip-right" if tip_right else ""
     return (
-        f'<span class="info-tip{extra_cls}" tabindex="0" role="button" '
-        f'aria-label="{escaped_tip}" data-tip="{escaped_tip}">?</span>'
+        f'<button type="button" class="info-tip{extra_cls}" tabindex="0" role="button" '
+        f'aria-label="{escaped_tip}" data-tip="{escaped_tip}">?</button>'
     )
 
 

@@ -109,6 +109,8 @@ def test_streamlit_app_renders_and_handles_region_and_shock():
     assert "Core Decision & Calibration Formulas" in nerds_text
     assert "Engineering Highlights" in nerds_text
     assert "System Stack Summary" in nerds_text
+    assert "<table class='stack-table'" in nerds_text
+    assert "Ingestion &amp; Storage" in nerds_text
     assert "https://github.com/mahesh-kakde/grid-telemetry-engine/blob/main/README.md" in nerds_text
     assert "README.md" in nerds_text
 
@@ -133,6 +135,8 @@ def test_ui_helpers_notices_accessibility_and_report_mobile_css():
     assert "·" not in footer_html
 
     tip_html = format_info_tip('Check <script> "quote"', tip_right=True)
+    assert "<button " in tip_html
+    assert 'type="button"' in tip_html
     assert 'role="button"' in tip_html
     assert 'tabindex="0"' in tip_html
     assert "tip-right" in tip_html
@@ -174,6 +178,10 @@ def test_ui_helpers_notices_accessibility_and_report_mobile_css():
     css_src = get_app_css()
     assert ".info-tip:focus-visible::after" in css_src
     assert ".info-tip:focus::after" in css_src
+    assert ".info-tip:active::after" in css_src
+    assert ".stack-table" in css_src
+    assert "width: min(240px, 44vw)" in css_src
+    assert "width: min(240px, 78vw)" in css_src
     assert "tabular-nums" in css_src
     assert ".app-footer" in css_src
     assert "left: 300px;" not in css_src

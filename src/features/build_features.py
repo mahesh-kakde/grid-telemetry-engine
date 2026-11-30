@@ -142,7 +142,7 @@ def compute_telemetry_features(
                 / pl.col("demand_rolling_std_24h").clip(lower_bound=1.0)
             ).alias("demand_zscore_24h"),
         ])
-        .filter(pl.col("_is_observed") == True)
+        .filter(pl.col("_is_observed"))
         .drop("_is_observed")
     )
 

@@ -37,6 +37,7 @@ from src.ui.components import (
     build_operation_loading_html,
     build_sentinel_gates_html,
     build_shap_driver_cards_html,
+    build_stack_summary_html,
 )
 from src.ui.helpers import (
     NOT_FOUND_DESCRIPTION,
@@ -754,39 +755,7 @@ else:
     st.markdown(build_implementation_details_html(), unsafe_allow_html=True)
 
     st.markdown("### System Stack Summary")
-    df_stack_spec = pd.DataFrame([
-        {
-            "Layer": "Ingestion & Storage",
-            "Technologies": "Open-Meteo, Pydantic v2, Supabase PostgreSQL",
-            "Role": "Weather-elastic telemetry, schema checks, RLS storage & 90-day cleanup",
-        },
-        {
-            "Layer": "Features & Models",
-            "Technologies": "Polars, LightGBM, Scikit-Learn Isolation Forest",
-            "Role": "26 causal features (shift(1)), 72h quantile bounds, dual-trigger sentinel",
-        },
-        {
-            "Layer": "Explainability & Drift",
-            "Technologies": "TreeSHAP, SciPy (Wasserstein, KS, TVD, Chi-Square)",
-            "Role": "MW & outlier risk drivers, auto-widening from 80% to 90% CQR intervals",
-        },
-        {
-            "Layer": "Serving & Automation",
-            "Technologies": "GitHub Actions, FastAPI, Streamlit",
-            "Role": "6h batch snapshots, REST API, single-process UI with security headers",
-        },
-    ])
-    st.dataframe(
-        df_stack_spec,
-        width="stretch",
-        height="content",
-        hide_index=True,
-        column_config={
-            "Layer": st.column_config.TextColumn("Layer", width=180),
-            "Technologies": st.column_config.TextColumn("Technologies", width=360),
-            "Role": st.column_config.TextColumn("Role", width=620),
-        },
-    )
+    st.markdown(build_stack_summary_html(), unsafe_allow_html=True)
 
     st.markdown(build_nerds_readme_cta_html(), unsafe_allow_html=True)
 

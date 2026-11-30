@@ -60,6 +60,10 @@ def test_sql_schemas_and_container_ci_contracts():
     assert "python -m src.models.infer_and_detect" not in ingest_yml
     assert "python -m src.models.precompute --persist-operational" in ingest_yml
     assert "requirements-pipeline.txt" in ingest_yml
+    test_yml = _read_repo_file(".github", "workflows", "test.yml")
+    assert "ruff check --select E9,F,E711,E712,E722 src tests scripts" in test_yml
+    assert "scripts/smoke_browser.py" in test_yml
+    assert not os.path.exists(os.path.join(ROOT_DIR, "src", "ui", "static", "robots.txt"))
 
 
 def test_precompute_dispatches_consolidated_drift_webhook(monkeypatch):

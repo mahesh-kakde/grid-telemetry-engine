@@ -447,6 +447,52 @@ def build_implementation_details_html() -> str:
     ))
 
 
+def build_stack_summary_html() -> str:
+    """Renders the System Stack Summary as a responsive, non-clipping semantic table."""
+    rows = (
+        (
+            "Ingestion & Storage",
+            "Open-Meteo, Pydantic v2, Supabase PostgreSQL",
+            "Weather-elastic telemetry, schema checks, RLS storage & 90-day cleanup",
+        ),
+        (
+            "Features & Models",
+            "Polars, LightGBM, Scikit-Learn Isolation Forest",
+            "26 causal features (.shift(1)), 72h quantile bounds, dual-trigger sentinel",
+        ),
+        (
+            "Explainability & Drift",
+            "TreeSHAP, SciPy (Wasserstein, KS, TVD, Chi-Square)",
+            "MW & outlier risk drivers, auto-widening from 80% to 90% CQR intervals",
+        ),
+        (
+            "Serving & Automation",
+            "GitHub Actions, FastAPI, Streamlit",
+            "6h batch snapshots, REST API, single-process UI with security headers",
+        ),
+    )
+    body_rows = "".join(
+        "<tr>"
+        f"<td class='stack-col-layer' data-label='Layer'>{html.escape(layer)}</td>"
+        f"<td class='stack-col-tech' data-label='Technologies'>{html.escape(tech)}</td>"
+        f"<td class='stack-col-role' data-label='Role'>{html.escape(role)}</td>"
+        "</tr>"
+        for layer, tech, role in rows
+    )
+    return (
+        "<div class='details-card stack-card'>"
+        "<table class='stack-table' aria-label='System Stack Summary'>"
+        "<thead><tr>"
+        "<th scope='col'>Layer</th>"
+        "<th scope='col'>Technologies</th>"
+        "<th scope='col'>Role</th>"
+        "</tr></thead>"
+        f"<tbody>{body_rows}</tbody>"
+        "</table>"
+        "</div>"
+    )
+
+
 def build_nerds_readme_cta_html() -> str:
     return (
         "<div class='readme-cta'>"
