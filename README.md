@@ -8,12 +8,13 @@ AI/ML platform delivering weather-elastic POSOCO-calibrated IST telemetry ingest
 
 ## System Architecture
 
-The platform runs across six decoupled subsystems with a single-process ASGI serving architecture:
+The platform runs across six decoupled subsystems with a single-process ASGI serving architecture and deterministic free-tier cloud orchestration:
 
 ```mermaid
 flowchart TD
-    subgraph S1["1. Ingestion & Validation"]
-        A1["Open-Meteo Weather Forecast API (Live Hourly)"] --> B1["Weather-Elastic POSOCO-Calibrated IST Simulator"]
+    subgraph S1["1. Ingestion & Validation (Triggered by Cloudflare Worker)"]
+        W0["Cloudflare Worker Cron (15 */6 * * * workflow_dispatch)"] --> A1["Open-Meteo Weather Forecast API (Live Hourly)"]
+        A1 --> B1["Weather-Elastic POSOCO-Calibrated IST Simulator"]
         B1 --> C1["Pydantic v2 Boundary Contract Validation"]
         C1 --> D1["Temporal Gap Mitigation (Linear / Diurnal Fill)"]
         D1 --> E1["Supabase PostgreSQL us-west-1 (regional_telemetry + RLS)"]
@@ -28,7 +29,7 @@ flowchart TD
     subgraph S3["3. Conformal Probabilistic Forecasting"]
         G1 & G2 --> H1["LightGBM Quantile Boosters (p10, p50, p90)"]
         H1 --> H2["Conformal Quantile Regression (CQR) + Isotonic Sort"]
-        H2 --> H3["72-Hour Exogenous Forward Trajectory + ALL_INDIA Reconciliation"]
+        H2 --> H3["72h Rollout, ALL_INDIA Reconciliation & Accuracy Backfill"]
     end
 
     subgraph S4["4. Observation-Aware Anomaly Sentinel"]
@@ -43,9 +44,10 @@ flowchart TD
         J2 --> J3["Automatic CQR 80% -> 90% Reserve Widening (>30% Drift)"]
     end
 
-    subgraph S6["6. Single-Process Serving"]
+    subgraph S6["6. Single-Process Serving & Deep Keep-Alive"]
         H3 & I3 & J1 & J2 --> K1["Supabase precomputed_snapshots + Bundled JSON Fallbacks"]
-        K1 --> L1["ASGI Wrapper src/server.py (st.App + Security Headers + 404)"]
+        K1 --> L1["Render ASGI Server src/server.py (grid_reader RLS + :6543 Pooler)"]
+        L1 --> U1["UptimeRobot 5-Min Monitor (/health?deep=true)"]
         H3 & J1 --> L2["Developer REST API (src/api/main.py)"]
     end
 ```
@@ -70,8 +72,8 @@ flowchart TD
 Implemented in `src/ingestion/fetch_telemetry.py` and `src/ingestion/schemas.py`.
 
 ### Open-Meteo Telemetry Feed
-- Runs on GitHub Actions every 6 hours (`15 */6 * * *` via external `workflow_dispatch` trigger), pulling hourly `temperature_2m`, `relative_humidity_2m`, `shortwave_radiation`, and `wind_speed_100m` across `past_days=14` (ingestion backfill) and `forecast_days=4` (exogenous rollout).
-- Uses 3-attempt exponential backoff (`backoff = 2^attempt * 2.0 + U(0, 1)s`), firing `ALERT_WEBHOOK_URL` if retries are exhausted.
+- Triggered every 6 hours (`15 */6 * * *`) via a Cloudflare Worker calling GitHub `workflow_dispatch` on `.github/workflows/ingest.yml`, pulling hourly `temperature_2m`, `relative_humidity_2m`, `shortwave_radiation`, and `wind_speed_100m` across `past_days=14` (ingestion backfill) and `forecast_days=4` (exogenous rollout).
+- Uses 3-attempt exponential backoff (`backoff = 2^attempt * 2.0 + U(0, 1)s`) with isolated per-retry batches and per-hour validation, firing `ALERT_WEBHOOK_URL` if retries are exhausted. Database writes use `IS DISTINCT FROM` upsert guards to prevent no-op bloat.
 
 ### POSOCO-Calibrated Weather Elasticity Equations
 For each UTC timestamp converted to Indian Standard Time (`IST = UTC + 05:30`), load equals regional scale × mean-normalized 24-hour diurnal curve × weather-calendar elasticity:
@@ -167,22 +169,26 @@ Implemented in `src/monitoring/drift_check.py`. Compares the trailing `168h` liv
 | **Cyclical Harmonics (2)** | `sin_hour_k1`, `cos_hour_k1` | 1D Wasserstein distance `W1 >= 0.15` |
 | **Discrete Calendar (2)** | `day_of_week`, `is_holiday` | Total Variation Distance `TVD >= 0.15` **AND** Chi-square `p < 0.01` |
 
-When `drifted_features / 12 > 30%`, `drift_alarm` activates, forecast generation switches automatically from **80% CQR** (`[0.1, 0.5, 0.9]`) to **90% CQR** (`cqr_margin_90` / `[0.05, 0.5, 0.95]`), consolidated webhook alerts dispatch on transitions, and self-contained HTML reports regenerate into `static/reports/`.
+When `drifted_features / 12 > 30%`, `drift_alarm` activates, forecast generation switches automatically from **80% CQR** (`[0.1, 0.5, 0.9]`) to **90% CQR** (`cqr_margin_90` / `[0.05, 0.5, 0.95]`), consolidated webhook alerts dispatch on transitions, and self-contained HTML reports regenerate for all 6 regions into `static/reports/`.
 
 ---
 
-## 5. Database Schema, Security & Serving Runtime
+## 5. Database Schema, Security, Serving & Zero-Cost Ops
 
-- **PostgreSQL Schema (`scripts/setup_database.sql`, `migrate_v2.sql`, `cleanup_retention.sql`):**
+- **PostgreSQL Schema (`scripts/setup_database.sql`, `migrate_v2.sql`, `grid_reader.sql`, `cleanup_retention.sql`):**
   - `regional_telemetry`: Hourly regional telemetry (`unique (region, timestamp_utc)`).
-  - `model_forecasts`: Vintage-preserving multi-horizon forecasts (`unique (model_version, region, forecast_generated_at, target_timestamp_utc)`) with automated realized `actual_demand_mw` backfill.
+  - `model_forecasts`: Vintage-preserving multi-horizon forecasts (`unique (model_version, region, forecast_generated_at, target_timestamp_utc)`) with automated realized `actual_demand_mw` backfill. Trailing 7-day realized accuracy (`MAE`, `MAPE`, `Interval Coverage`) is aggregated per batch run and surfaced on **Model Health**.
   - `telemetry_anomalies`: Anomaly trigger results, quantile bounds, and `JSONB` TreeSHAP payloads.
-  - `precomputed_snapshots`: One row per region (`JSONB` dashboard payload + standalone HTML drift report) fetched by the UI in one database round-trip (`statement_timeout = 5000ms`), with bundled JSON fallback in `artifacts/precomputed/`.
-  - All four tables enforce Row-Level Security (`RLS`) and automated 90-day retention pruning (`src/ingestion/cleanup.py`).
-- **Low-Memory Container & Artifact Integrity:** Lazy-loaded LightGBM boosters, Isolation Forests, Parquet baselines, and `TreeSHAP` explainers use a thread-safe `LazyDict` bounded to `max_cached_regions=2` in the UI (`gc.collect()` on eviction) to stay safely inside 512 MB containers. Isolation Forest `.joblib` artifacts verify SHA-256 digests (`hmac.compare_digest` against `artifacts/models/artifact_checksums.json`) before deserialization.
+  - `precomputed_snapshots`: One row per region (`JSONB` dashboard payload + standalone HTML drift report) fetched by the UI in one batched round-trip (`SET LOCAL statement_timeout = 5000`), with bundled JSON fallback in `artifacts/precomputed/`.
+  - All four tables enforce Row-Level Security (`RLS`), least-privilege read access (`grid_reader` role restricted to `SELECT` on `regional_telemetry` and `precomputed_snapshots`), and automated 90-day retention pruning (`src/ingestion/cleanup.py`).
+- **Low-Memory Container & Artifact Integrity:** Lazy-loaded LightGBM boosters, Isolation Forests, Parquet baselines, and `TreeSHAP` explainers use a thread-safe `LazyDict` bounded to `max_cached_regions=2` (`gc.collect()` on eviction), paired with `max_entries`-bounded `@st.cache_data` loaders to stay safely inside 512 MB containers. Isolation Forest `.joblib` artifacts verify SHA-256 digests (`hmac.compare_digest` against `artifacts/models/artifact_checksums.json`, cached for 300s in health checks).
 - **Single-Process ASGI Wrapper (`src/server.py`) & REST API (`src/api/main.py`):**
-  - `src/server.py` mounts `streamlit.App("src/ui/app.py")`, injects SSR splash markup and `<meta name="description">`, enforces `HSTS`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `Permissions-Policy`, and `CSP` headers, serves `/health`, `/robots.txt`, `/favicon.ico`, and `/reports/drift_report*.html`, and returns genuine HTTP `404` HTML on unknown routes.
-  - Optional developer REST API (`src/api/main.py`) exposes `/health`, `/regions`, `POST /forecast`, `POST /anomalies`, `GET /drift`, and `GET /drift/report` with per-client sliding-window rate limits, bounded inference concurrency (`BoundedSemaphore(2)`), and optional `hmac` token authentication (`API_AUTH_TOKEN` / `GRID_API_KEY`).
+  - `src/server.py` mounts `streamlit.App("src/ui/app.py")`, injects SSR splash markup and `<meta name="description">`, enforces `HSTS`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `Permissions-Policy`, and `CSP` headers, serves `/health`, `/health?deep=true`, `/robots.txt`, `/favicon.ico`, and `/reports/drift_report*.html`, and returns genuine HTTP `404` HTML on unknown routes.
+  - Optional developer REST API (`src/api/main.py`) exposes `/health`, `/regions`, `POST /forecast`, `POST /anomalies`, `GET /drift`, and `GET /drift/report` with proxy-aware per-client sliding-window rate limits, bounded inference concurrency (`BoundedSemaphore(2)`), bottom-up `ALL_INDIA` reconciliation, and optional `hmac` token authentication (`API_AUTH_TOKEN` / `GRID_API_KEY`).
+- **Zero-Cost Production Reliability Design:**
+  - **Deterministic Scheduling (Cloudflare Worker → GitHub Actions):** Bypasses native GitHub cron delays and 60-day inactivity pauses via external `workflow_dispatch` using lean `requirements-pipeline.txt`.
+  - **Pooler & Network Separation (Supabase):** Batch pipelines write over the IPv4 Supavisor session pooler (`:5432`), while the web container queries read-only via `grid_reader` over transaction pooling (`:6543`).
+  - **Warm Availability & Deep Readiness (Render + UptimeRobot):** UptimeRobot polls `https://grid.maheshkakde.com/health?deep=true` every 5 minutes to prevent Render Free's 15-minute idle spin-down while verifying artifact integrity, PostgreSQL reachability, and snapshot presence.
 
 ---
 
@@ -191,8 +197,8 @@ When `drifted_features / 12 > 30%`, `drift_alarm` activates, forecast generation
 ```text
 grid-telemetry-engine/
 |-- .github/workflows/
-|   |-- ingest.yml            # SHA-pinned 6-hour ETL, inference, drift, snapshot & cleanup pipeline
-|   \-- test.yml              # SHA-pinned CI compilation & pytest verification workflow
+|   |-- ingest.yml            # SHA-pinned 6h ETL, precompute --persist-operational & cleanup
+|   \-- test.yml              # CI ruff lint, compileall, Postgres pytest suite & Playwright smoke check
 |-- .streamlit/config.toml    # Enabled CORS/XSRF protection and light theme config
 |-- artifacts/
 |   |-- feature_columns.json          # 26-feature LightGBM input contract
@@ -205,7 +211,9 @@ grid-telemetry-engine/
 |-- scripts/
 |   |-- setup_database.sql            # Full PostgreSQL + RLS schema definition
 |   |-- migrate_v2.sql                # Additive non-destructive v2 schema migration
-|   \-- cleanup_retention.sql         # 90-day storage pruning routines
+|   |-- grid_reader.sql               # Least-privilege read-only role grant template
+|   |-- cleanup_retention.sql         # Manual 90-day SQL pruning equivalent
+|   \-- smoke_browser.py              # Headless Playwright Chromium desktop (1280x800) & mobile (390x844) smoke check
 |-- src/
 |   |-- logging_config.py             # Shared entrypoint logging configuration
 |   |-- server.py                     # Production ASGI wrapper (st.App + SSR splash + headers + 404)
@@ -219,21 +227,22 @@ grid-telemetry-engine/
 |   |   |-- explainers.py             # Path-dependent SHAP TreeExplainer & Supabase persistence
 |   |   |-- infer_and_detect.py       # CQR forecasting, ALL_INDIA reconciliation, anomaly & backfill
 |   |   |-- load_artifacts.py         # LRU artifact bundle & SHA-256 checksum verification
-|   |   \-- precompute.py             # Live Supabase & local JSON snapshot publisher
+|   |   \-- precompute.py             # Unified operational scorer, DB/JSON snapshot & accuracy publisher
 |   |-- monitoring/drift_check.py     # Norm. Wasserstein + KS & TVD + Chi-square drift monitor
 |   \-- ui/
 |       |-- app.py                    # Multi-page Streamlit operational dashboard
 |       |-- charts.py                 # Plotly forecast band & TreeSHAP figure builders
-|       |-- components.py             # Reusable HTML KPI, notice, math & card builders
-|       |-- helpers.py                # Freshness evaluation, ARIA tooltips & shared 404 template
+|       |-- components.py             # Reusable HTML KPI, workflow, constraint, math & stack builders
+|       |-- helpers.py                # Freshness evaluation, touch ARIA tooltips & shared 404 template
 |       \-- styles.py                 # Responsive light-mode CSS & design tokens
 |-- static/                           # Favicon, robots.txt, and standalone HTML drift reports
-|-- tests/                            # Unit, API, ASGI, DB integration, drift, and UI AppTest suite
+|-- tests/                            # 86-test suite (unit, API, ASGI, DB integration, drift, UI AppTest)
 |-- Dockerfile                        # Multi-stage non-root production image (python:3.12-slim)
 |-- pyproject.toml                    # Package metadata, pytest pythonpath, and ruff config
 |-- start.sh                          # Single-process uvicorn entrypoint for src.server:app
 |-- render.yaml                       # Render Free tier blueprint (oregon)
 |-- requirements.txt                  # Bounded runtime dependencies
+|-- requirements-pipeline.txt         # Lean ETL/ML-only dependencies for CI ingestion runs
 |-- requirements-dev.txt              # Development lint, test, and audit dependencies
 \-- README.md
 ```
@@ -245,7 +254,7 @@ grid-telemetry-engine/
 ```bash
 python -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 
 # Run full production ASGI app locally (UI + security headers + /reports/drift_report.html)
 uvicorn src.server:app --host 127.0.0.1 --port 7860 --workers 1
@@ -253,13 +262,17 @@ uvicorn src.server:app --host 127.0.0.1 --port 7860 --workers 1
 # Or run Streamlit directly during rapid UI iteration
 streamlit run src/ui/app.py
 
-# Regenerate bundled fallback snapshots & HTML drift reports
+# Regenerate bundled fallback snapshots & all 6 HTML drift reports
 python -m src.models.precompute
-python -m src.monitoring.drift_check
 
-# Execute full compilation and test verification suite
-python -m compileall -q src tests
-pytest tests/ -v
+# Execute static lint, bytecode compilation, and test suite
+ruff check --select E9,F,E711,E712,E722 src tests scripts
+python -m compileall -q src tests scripts
+pytest tests/ -p no:cacheprovider -v
+
+# Optional: run headless Playwright desktop + mobile smoke check
+pip install playwright && playwright install chromium
+python scripts/smoke_browser.py
 ```
 
 ---
