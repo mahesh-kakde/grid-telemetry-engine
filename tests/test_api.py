@@ -432,3 +432,24 @@ def test_library_imports_do_not_configure_root_logging():
     )
     proc = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_server_health_caches_artifact_checksum_verification():
+    from unittest.mock import patch
+    from starlette.applications import Starlette
+    from starlette.routing import Route
+    from src import server
+    from src.models import load_artifacts
+
+    server._clear_artifacts_health_cache()
+    health_srv = Starlette(routes=[Route("/health", server.health_json, methods=["GET", "HEAD"])])
+    with TestClient(health_srv) as client:
+        with patch.object(
+            load_artifacts, "_compute_file_sha256", wraps=load_artifacts._compute_file_sha256
+        ) as spy_sha:
+            assert client.get("/health").status_code == 200
+            first_calls = spy_sha.call_count
+            assert first_calls > 0
+            assert client.get("/health").status_code == 200
+            assert client.head("/health").status_code == 200
+            assert spy_sha.call_count == first_calls

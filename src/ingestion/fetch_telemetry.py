@@ -8,6 +8,7 @@ from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Optional, Tuple
 import requests
 import holidays
+from pydantic import ValidationError
 
 try:
     import psycopg2
@@ -93,7 +94,6 @@ def fetch_weather_with_retry(
         "hourly": "temperature_2m,relative_humidity_2m,shortwave_radiation,wind_speed_100m",
         "timezone": "UTC",
     }
-    records: List[RawWeatherRecord] = []
     max_retries = 3
 
     for attempt in range(max_retries):
@@ -107,6 +107,8 @@ def fetch_weather_with_retry(
                 solars = data.get("shortwave_radiation", data.get("shortwave_radiation_instant", []))
                 winds = data.get("wind_speed_100m", [])
                 null_fields = 0
+                invalid_records = 0
+                batch_records: List[RawWeatherRecord] = []
 
                 for i in range(len(times)):
                     raw_t = temps[i] if i < len(temps) else None
@@ -119,21 +121,33 @@ def fetch_weather_with_retry(
                     rh_val = raw_rh if raw_rh is not None else 50.0
                     sol_val = raw_sol if raw_sol is not None else 0.0
                     wind_val = raw_wind if raw_wind is not None else 5.0
-                    record = RawWeatherRecord(
-                        timestamp_utc=times[i],
-                        region=region,
-                        temperature_2m=float(t_val),
-                        relative_humidity_2m=float(rh_val),
-                        surface_solar_radiation=float(sol_val),
-                        wind_speed_100m=float(wind_val),
-                    )
-                    records.append(record)
+                    try:
+                        record = RawWeatherRecord(
+                            timestamp_utc=times[i],
+                            region=region,
+                            temperature_2m=float(t_val),
+                            relative_humidity_2m=float(rh_val),
+                            surface_solar_radiation=float(sol_val),
+                            wind_speed_100m=float(wind_val),
+                        )
+                        batch_records.append(record)
+                    except (ValidationError, TypeError, ValueError) as rec_exc:
+                        invalid_records += 1
+                        logger.debug(
+                            f"skipping invalid weather record for {region.value} at index {i}: {rec_exc}"
+                        )
                 if null_fields > 0:
                     logger.warning(
                         f"open-meteo returned {null_fields} null weather value(s) for {region.value}; "
                         "applied default fallback values"
                     )
-                return records
+                if invalid_records > 0:
+                    logger.warning(
+                        f"skipped {invalid_records} out-of-range weather record(s) for {region.value}"
+                    )
+                if times and not batch_records:
+                    raise ValueError(f"all {len(times)} weather records failed validation")
+                return batch_records
             logger.warning(f"open-meteo responded with status {resp.status_code}: {resp.text[:100]}")
             if 400 <= resp.status_code < 500 and resp.status_code != 429:
                 break
@@ -145,7 +159,7 @@ def fetch_weather_with_retry(
             time.sleep(backoff_sec)
 
     send_alert_webhook(f"exhausted retries fetching weather for {region.value}", region.value)
-    return records
+    return []
 
 
 def _compute_weather_elasticity(weather: Optional[RawWeatherRecord], is_holiday_or_sunday: bool) -> Tuple[float, float]:

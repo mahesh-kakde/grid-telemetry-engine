@@ -332,3 +332,23 @@ def test_shap_figure_uses_readable_inside_and_outside_bar_text_colors():
         assert bar.insidetextfont.color == "#ffffff"
         assert bar.outsidetextfont.color == "#1d1d1f"
         assert bar.textfont.color is None
+
+
+def test_streamlit_anomaly_check_surfaces_live_db_fallback_notice(monkeypatch):
+    import streamlit as st
+
+    st.cache_data.clear()
+    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://mock:mock@localhost:5432/mock")
+    monkeypatch.setattr("src.models.precompute.load_all_snapshots_from_supabase", lambda *a, **kw: {})
+    monkeypatch.setattr("src.models.precompute.load_snapshot_from_supabase", lambda *a, **kw: None)
+    monkeypatch.setattr("src.models.infer_and_detect.fetch_telemetry_window_from_db", lambda *a, **kw: None)
+
+    at = AppTest.from_file(APP_PATH, default_timeout=30)
+    at.run()
+    at.segmented_control(key="region_control").set_value("ER - East").run()
+    at.segmented_control(key="nav_control").set_value("Anomaly Check").run()
+    at.segmented_control(key="scenario_ctrl").set_value("Surge Test").run()
+    assert not at.exception
+    rendered = "\n".join(el.value for el in at.markdown)
+    assert "Live DB Fallback:" in rendered
+    st.cache_data.clear()

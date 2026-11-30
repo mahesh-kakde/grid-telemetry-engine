@@ -20,6 +20,11 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from src.models.load_artifacts import REGIONS, validate_artifacts_presence
 from src.ui.helpers import render_not_found_html
 
+_DEFAULT_VALIDATE_ARTIFACTS_FN = validate_artifacts_presence
+ARTIFACTS_HEALTH_CACHE_TTL_SEC = 300.0
+_ARTIFACTS_HEALTH_LOCK = threading.Lock()
+_ARTIFACTS_HEALTH_CACHE: Optional[tuple[str, float]] = None
+
 logger = logging.getLogger(__name__)
 VALID_REGIONS = set(REGIONS)
 
@@ -497,9 +502,33 @@ async def drift_report_html(request: Request):
     return HTMLResponse(content=NOT_FOUND_HTML, status_code=404)
 
 
+def _clear_artifacts_health_cache() -> None:
+    global _ARTIFACTS_HEALTH_CACHE
+    with _ARTIFACTS_HEALTH_LOCK:
+        _ARTIFACTS_HEALTH_CACHE = None
+
+
+def _check_artifacts_ready() -> bool:
+    global _ARTIFACTS_HEALTH_CACHE
+    if validate_artifacts_presence is not _DEFAULT_VALIDATE_ARTIFACTS_FN:
+        return bool(validate_artifacts_presence())
+    artifacts_key = os.environ.get("ARTIFACTS_PATH", "")
+    now = time.monotonic()
+    with _ARTIFACTS_HEALTH_LOCK:
+        if _ARTIFACTS_HEALTH_CACHE is not None:
+            cached_key, expires_at = _ARTIFACTS_HEALTH_CACHE
+            if cached_key == artifacts_key and now < expires_at:
+                return True
+    ready = bool(validate_artifacts_presence())
+    if ready:
+        with _ARTIFACTS_HEALTH_LOCK:
+            _ARTIFACTS_HEALTH_CACHE = (artifacts_key, time.monotonic() + ARTIFACTS_HEALTH_CACHE_TTL_SEC)
+    return ready
+
+
 async def health_json(request: Request):
     try:
-        artifacts_ready = await run_in_threadpool(validate_artifacts_presence)
+        artifacts_ready = await run_in_threadpool(_check_artifacts_ready)
     except Exception as exc:
         logger.warning(f"health check artifact validation failed: {exc}")
         artifacts_ready = False

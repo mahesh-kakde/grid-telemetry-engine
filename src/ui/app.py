@@ -200,7 +200,7 @@ def get_forecast_table_payload(region: str, horizon_hours: int) -> tuple[pd.Data
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def get_latest_feature_row(region: str) -> pd.Series:
+def get_latest_feature_context(region: str) -> tuple[pd.Series, str]:
     # cache history fetch + polars feature extraction independently of custom demand input
     from src.features.build_features import compute_telemetry_features
     from src.models.infer_and_detect import fetch_live_or_baseline_history
@@ -208,22 +208,33 @@ def get_latest_feature_row(region: str) -> pd.Series:
 
     bundle, _ = get_cached_artifacts()
     cal_tz = resolve_calendar_timezone(bundle.quantile_calibration, region)
-    df_history, _ = fetch_live_or_baseline_history(region, lookback_hours=240, bundle=bundle)
+    df_history, source_tag = fetch_live_or_baseline_history(region, lookback_hours=240, bundle=bundle)
     feat_pl = compute_telemetry_features(df_history, drop_nulls_flag=True, calendar_tz=cal_tz)
-    feat_df = bundle.reference_baselines[region] if feat_pl.is_empty() else feat_pl.to_pandas()
-    return feat_df.iloc[-1].copy()
+    if feat_pl.is_empty():
+        feat_df = bundle.reference_baselines[region]
+        effective_source = "baseline_fallback"
+    else:
+        feat_df = feat_pl.to_pandas()
+        effective_source = source_tag
+    return feat_df.iloc[-1].copy(), effective_source
+
+
+def get_latest_feature_row(region: str) -> pd.Series:
+    return get_latest_feature_context(region)[0]
 
 
 @st.cache_data(ttl=300, show_spinner=False)
 def evaluate_live_anomaly(region: str, custom_demand: Optional[float] = None) -> Dict[str, Any]:
     snap = load_snapshot(region)
     if custom_demand is None:
-        return snap["nominal_anomaly"]
+        nominal = dict(snap["nominal_anomaly"])
+        nominal.setdefault("data_source", snap.get("data_source", snap.get("snapshot_source", "snapshot")))
+        return nominal
 
     from src.models.infer_and_detect import detect_structural_anomalies_detailed, predict_quantiles
 
     bundle, explainer = get_cached_artifacts()
-    feature_row = get_latest_feature_row(region)
+    feature_row, feature_source = get_latest_feature_context(region)
     features_df = pd.DataFrame([feature_row[bundle.feature_columns]])
 
     widened = bool(snap.get("widened", False))
@@ -243,10 +254,13 @@ def evaluate_live_anomaly(region: str, custom_demand: Optional[float] = None) ->
     anomaly_shap = explainer.explain_anomaly_score(
         feature_row, region, actual_demand_mw=actual, top_k=3
     )
+    obs_ts = feature_row.get("timestamp_utc")
+    obs_iso = obs_ts.isoformat() if hasattr(obs_ts, "isoformat") else datetime.now(timezone.utc).isoformat()
 
     return {
         "region": region,
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "timestamp_utc": obs_iso,
+        "data_source": feature_source,
         "actual_demand_mw": round(actual, 2),
         "predicted_p10_mw": round(float(p10[0]), 2),
         "predicted_p50_mw": round(float(p50[0]), 2),
@@ -555,6 +569,19 @@ elif active_nav == "Anomaly Check":
     anomaly_res = evaluate_live_anomaly(selected_region, custom_demand=custom_val)
     evaluated_scenarios.add(eval_cache_key)
     sentinel_loader.empty()
+
+    if (
+        custom_val is not None
+        and anomaly_res.get("data_source") == "baseline_fallback"
+        and os.environ.get("SUPABASE_DB_URL")
+    ):
+        st.markdown(
+            "<div class='notice-stack'><div class='notice-bar notice-advisory'>"
+            "<div><strong>Live DB Fallback:</strong> Live Supabase telemetry was unavailable or stale; "
+            "this scenario was evaluated against the December 2024 reference baseline.</div>"
+            "</div></div>",
+            unsafe_allow_html=True,
+        )
 
     st.markdown(build_sentinel_gates_html(anomaly_res), unsafe_allow_html=True)
 

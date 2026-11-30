@@ -317,3 +317,63 @@ def test_partial_weather_failure_skips_corrupt_overwrite_and_conserves_sum(monke
     )
     ft.run_ingestion_pipeline()
     assert persisted_partial["regions"] == {"WR", "SR", "ER", "NER"}
+
+
+def test_fetch_weather_with_retry_skips_single_invalid_hour_and_avoids_duplicate_retries(monkeypatch):
+    from unittest.mock import MagicMock
+    from src.ingestion import fetch_telemetry as ft
+
+    # case 1: one out-of-range hour in a 2-hour batch skips only the invalid hour
+    resp_partial = MagicMock()
+    resp_partial.status_code = 200
+    resp_partial.json.return_value = {
+        "hourly": {
+            "time": ["2026-11-30T00:00", "2026-11-30T01:00"],
+            "temperature_2m": [24.0, 999.0],
+            "relative_humidity_2m": [60.0, 60.0],
+            "shortwave_radiation": [0.0, 0.0],
+            "wind_speed_100m": [4.0, 4.0],
+        }
+    }
+    monkeypatch.setattr(ft.requests, "get", lambda *a, **kw: resp_partial)
+    records = ft.fetch_weather_with_retry(28.6, 77.2, GridRegion.NR, past_days=1, forecast_days=1)
+    assert len(records) == 1
+    assert records[0].temperature_2m == 24.0
+
+    # case 2: retries reset batch state cleanly when an earlier attempt fails mid-loop
+    attempts = {"count": 0}
+    resp_ok = MagicMock()
+    resp_ok.status_code = 200
+    resp_ok.json.return_value = {
+        "hourly": {
+            "time": ["2026-11-30T00:00"],
+            "temperature_2m": [23.0],
+            "relative_humidity_2m": [55.0],
+            "shortwave_radiation": [0.0],
+            "wind_speed_100m": [3.5],
+        }
+    }
+
+    def flaky_get(*args, **kwargs):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            bad = MagicMock()
+            bad.status_code = 200
+            bad.json.return_value = {
+                "hourly": {
+                    "time": ["2026-11-30T00:00"],
+                    "temperature_2m": [999.0],
+                    "relative_humidity_2m": [55.0],
+                    "shortwave_radiation": [0.0],
+                    "wind_speed_100m": [3.5],
+                }
+            }
+            return bad
+        return resp_ok
+
+    monkeypatch.setattr(ft.time, "sleep", lambda *a, **kw: None)
+    monkeypatch.setattr(ft.requests, "get", flaky_get)
+    retried = ft.fetch_weather_with_retry(28.6, 77.2, GridRegion.NR, past_days=1, forecast_days=1)
+    assert attempts["count"] == 2
+    assert len(retried) == 1
+    assert retried[0].temperature_2m == 23.0
