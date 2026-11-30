@@ -142,6 +142,64 @@ def load_drift_report_html_from_supabase(
             conn.close()
 
 
+def fetch_live_forecast_accuracy_from_db(
+    regions: Optional[List[str]] = None,
+    db_url: Optional[str] = None,
+    window_days: int = 7,
+) -> Dict[str, Dict[str, Any]]:
+    # aggregates trailing realized forecast accuracy from backfilled model_forecasts rows
+    target_db = db_url or os.environ.get("SUPABASE_DB_URL")
+    if not target_db or psycopg2 is None:
+        return {}
+    target_regions = list(regions or REGIONS)
+    if not target_regions:
+        return {}
+
+    sql = """
+        SELECT
+            region,
+            COUNT(*)::bigint AS eval_count,
+            AVG(ABS(actual_demand_mw - forecast_p50)) AS mae_mw,
+            AVG(ABS(actual_demand_mw - forecast_p50) / NULLIF(actual_demand_mw, 0)) * 100.0 AS mape_pct,
+            AVG(
+                CASE
+                    WHEN actual_demand_mw BETWEEN forecast_p10 AND forecast_p90 THEN 1.0
+                    ELSE 0.0
+                END
+            ) * 100.0 AS coverage_pct
+        FROM model_forecasts
+        WHERE actual_demand_mw IS NOT NULL
+          AND target_timestamp_utc >= (now() - (%s * interval '1 day'))
+          AND region = ANY(%s)
+        GROUP BY region;
+    """
+    conn = None
+    try:
+        conn = psycopg2.connect(target_db, connect_timeout=5)
+        metrics: Dict[str, Dict[str, Any]] = {}
+        with conn.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout = 5000;")
+            cur.execute(sql, (int(window_days), target_regions))
+            for reg_code, eval_count, mae_mw, mape_pct, coverage_pct in cur.fetchall():
+                n_eval = int(eval_count or 0)
+                if n_eval <= 0:
+                    continue
+                metrics[str(reg_code)] = {
+                    "window_days": int(window_days),
+                    "evaluated_points": n_eval,
+                    "mae_mw": round(float(mae_mw or 0.0), 1),
+                    "mape_pct": round(float(mape_pct or 0.0), 2),
+                    "interval_coverage_pct": round(float(coverage_pct or 0.0), 1),
+                }
+        return metrics
+    except Exception as exc:
+        logger.warning(f"failed to aggregate live forecast accuracy from supabase: {exc}")
+        return {}
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def load_precomputed_data(
     region: str,
     output_dir: str = DEFAULT_PRECOMPUTED_DIR,
@@ -508,6 +566,20 @@ def precompute_all(
                 round_digits=2,
             )
 
+    if target_db and persist_operational:
+        all_raw_forecasts = [
+            fc for reg in target_regions for fc in raw_forecasts_by_region.get(reg, [])
+        ]
+        persist_anomaly_events_to_supabase(operational_events, target_db)
+        persist_forecasts_to_supabase(all_raw_forecasts, target_db)
+        backfill_forecast_actuals(target_db)
+        accuracy_by_region = fetch_live_forecast_accuracy_from_db(
+            regions=target_regions, db_url=target_db
+        )
+        for region, acc in accuracy_by_region.items():
+            if region in snapshots_by_region:
+                snapshots_by_region[region]["forecast_accuracy"] = acc
+
     snapshots_for_db: List[Dict[str, Any]] = []
     for region in target_regions:
         full_snap = snapshots_by_region[region]
@@ -544,13 +616,6 @@ def precompute_all(
         json.dump(manifest_data, f, indent=2)
 
     if target_db:
-        if persist_operational:
-            all_raw_forecasts = [
-                fc for reg in target_regions for fc in raw_forecasts_by_region.get(reg, [])
-            ]
-            persist_anomaly_events_to_supabase(operational_events, target_db)
-            persist_forecasts_to_supabase(all_raw_forecasts, target_db)
-            backfill_forecast_actuals(target_db)
         persist_precomputed_snapshots_to_supabase(snapshots_for_db, target_db)
 
     _dispatch_drift_alert_webhook(snapshots_for_db, alert_webhook_url=alert_webhook_url)

@@ -172,6 +172,19 @@ def test_precompute_all_unified_operational_persistence_and_all_reports(tmp_path
     )
     monkeypatch.setattr(
         pc,
+        "fetch_live_forecast_accuracy_from_db",
+        lambda regions=None, db_url=None, **kw: {
+            "ALL_INDIA": {
+                "window_days": 7,
+                "evaluated_points": 42,
+                "mae_mw": 812.5,
+                "mape_pct": 0.61,
+                "interval_coverage_pct": 90.5,
+            }
+        },
+    )
+    monkeypatch.setattr(
+        pc,
         "persist_precomputed_snapshots_to_supabase",
         lambda snaps, db_url: captured["snapshots"].extend(snaps) or len(snaps),
     )
@@ -188,6 +201,8 @@ def test_precompute_all_unified_operational_persistence_and_all_reports(tmp_path
     assert len(captured["forecasts"]) == len(REGIONS) * 72
     assert len(captured["anomalies"]) >= len(REGIONS)
     assert captured["backfill"] == 1
+    ai_snap = next(s for s in captured["snapshots"] if s["region"] == "ALL_INDIA")
+    assert ai_snap["forecast_accuracy"]["evaluated_points"] == 42
 
     # all 6 standalone HTML drift reports are written and kept in sync
     for reg in REGIONS:
@@ -199,3 +214,27 @@ def test_precompute_all_unified_operational_persistence_and_all_reports(tmp_path
     for h in range(72):
         sub_sum = sum(by_reg_fcs[r][h]["forecast_p50"] for r in inf.SUB_REGIONS)
         assert abs(by_reg_fcs["ALL_INDIA"][h]["forecast_p50"] - sub_sum) <= 1e-4
+
+
+def test_fetch_live_forecast_accuracy_from_db_parses_metrics():
+    from unittest.mock import MagicMock, patch
+    from src.models.precompute import fetch_live_forecast_accuracy_from_db
+
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+    mock_cursor.fetchall.return_value = [("NR", 24, 310.45, 0.712, 87.5)]
+
+    with patch("psycopg2.connect", return_value=mock_conn):
+        acc = fetch_live_forecast_accuracy_from_db(["NR"], db_url="postgresql://mock:mock@localhost:5432/mock")
+
+    executed = [call.args[0] for call in mock_cursor.execute.call_args_list]
+    assert any("SET LOCAL statement_timeout = 5000;" in sql for sql in executed)
+    assert acc["NR"] == {
+        "window_days": 7,
+        "evaluated_points": 24,
+        "mae_mw": 310.4,
+        "mape_pct": 0.71,
+        "interval_coverage_pct": 87.5,
+    }
+    mock_conn.close.assert_called_once()

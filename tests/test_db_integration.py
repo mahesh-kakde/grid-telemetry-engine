@@ -225,6 +225,12 @@ def test_live_postgres_migrations_upserts_snapshots_and_retention():
         db_url,
     ) == 1
     assert backfill_forecast_actuals(db_url) >= 1
+    from src.models.precompute import fetch_live_forecast_accuracy_from_db
+
+    live_acc = fetch_live_forecast_accuracy_from_db(["NR"], db_url=db_url)
+    assert live_acc["NR"]["evaluated_points"] >= 1
+    assert live_acc["NR"]["mae_mw"] == pytest.approx(100.0, abs=0.5)
+    assert live_acc["NR"]["interval_coverage_pct"] == pytest.approx(100.0, abs=0.1)
 
     assert persist_anomaly_events_to_supabase(
         [

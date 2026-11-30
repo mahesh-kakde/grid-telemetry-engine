@@ -382,6 +382,33 @@ def build_health_summary_cards_html(
     )
 
 
+def build_live_accuracy_cards_html(accuracy: Dict[str, Any]) -> str:
+    mae_mw = float(accuracy.get("mae_mw", 0.0))
+    mape_pct = float(accuracy.get("mape_pct", 0.0))
+    cov_pct = float(accuracy.get("interval_coverage_pct", 0.0))
+    eval_pts = int(accuracy.get("evaluated_points", 0))
+    window_days = int(accuracy.get("window_days", 7))
+    return (
+        "<div class='grid-3'>"
+        "<div class='metric-card'>"
+        "<div class='metric-label'><span>Realized MAE (p50)</span></div>"
+        f"<div class='metric-value'>{mae_mw:,.1f} MW</div>"
+        f"<div class='metric-caption'>Across {eval_pts:,} backfilled forecast hours ({window_days}d)</div>"
+        "</div>"
+        "<div class='metric-card'>"
+        "<div class='metric-label'><span>Realized MAPE (p50)</span></div>"
+        f"<div class='metric-value'>{mape_pct:.2f}%</div>"
+        "<div class='metric-caption'>Mean absolute percentage error vs realized demand</div>"
+        "</div>"
+        "<div class='metric-card'>"
+        "<div class='metric-label'><span>Interval Coverage</span></div>"
+        f"<div class='metric-value'>{cov_pct:.1f}%</div>"
+        "<div class='metric-caption'>Share of realized hours within calibrated [p10, p90]</div>"
+        "</div>"
+        "</div>"
+    )
+
+
 def build_drift_criteria_card_html() -> str:
     return _render_details_card((
         (

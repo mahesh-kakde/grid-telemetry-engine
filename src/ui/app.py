@@ -29,6 +29,7 @@ from src.ui.components import (
     build_health_summary_cards_html,
     build_implementation_details_html,
     build_kpi_row_html,
+    build_live_accuracy_cards_html,
     build_nerds_math_cards_html,
     build_nerds_overview_kpis_html,
     build_nerds_readme_cta_html,
@@ -130,7 +131,7 @@ def get_cached_artifacts():
     return bundle, explainer
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=1, show_spinner=False)
 def _load_all_cached_snapshots() -> Dict[str, Dict[str, Any]]:
     from src.models.precompute import load_all_snapshots_from_supabase, load_precomputed_data
 
@@ -145,7 +146,7 @@ def _load_all_cached_snapshots() -> Dict[str, Dict[str, Any]]:
     return snapshots
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=6, show_spinner=False)
 def load_snapshot(region: str) -> Dict[str, Any]:
     from src.models.precompute import load_precomputed_data, precompute_region
 
@@ -163,7 +164,7 @@ def load_snapshot(region: str) -> Dict[str, Any]:
     return snap
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=6, show_spinner=False)
 def get_forecast_dataframe(region: str) -> pd.DataFrame:
     snap = load_snapshot(region)
     cols = ("target_timestamp_utc", "forecast_p10", "forecast_p50", "forecast_p90", "region")
@@ -175,13 +176,13 @@ def get_forecast_dataframe(region: str) -> pd.DataFrame:
     return df
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=24, show_spinner=False)
 def get_forecast_figure(region: str, horizon_hours: int, widened: bool):
     df_fc = get_forecast_dataframe(region)
     return build_forecast_figure(df_fc, horizon_hours=horizon_hours, widened=widened)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=18, show_spinner=False)
 def get_forecast_table_payload(region: str, horizon_hours: int) -> tuple[pd.DataFrame, str]:
     df_slice = get_forecast_dataframe(region).head(horizon_hours)
     df_export = pd.DataFrame({
@@ -199,7 +200,7 @@ def get_forecast_table_payload(region: str, horizon_hours: int) -> tuple[pd.Data
     return df_display, df_export.to_csv(index=False)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=6, show_spinner=False)
 def get_latest_feature_context(region: str) -> tuple[pd.Series, str]:
     # cache history fetch + polars feature extraction independently of custom demand input
     from src.features.build_features import compute_telemetry_features
@@ -223,7 +224,7 @@ def get_latest_feature_row(region: str) -> pd.Series:
     return get_latest_feature_context(region)[0]
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=24, show_spinner=False)
 def evaluate_live_anomaly(region: str, custom_demand: Optional[float] = None) -> Dict[str, Any]:
     snap = load_snapshot(region)
     if custom_demand is None:
@@ -274,12 +275,12 @@ def evaluate_live_anomaly(region: str, custom_demand: Optional[float] = None) ->
     }
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=24, show_spinner=False)
 def get_cached_shap_figure(drivers_key: str, drivers: List[Dict[str, Any]], mode: str):
     return build_shap_figure(drivers, mode=mode)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=6, show_spinner=False)
 def get_drift_metrics_dataframe(region: str) -> pd.DataFrame:
     drift_data = load_snapshot(region)["drift_summary"]
     records = []
@@ -303,7 +304,7 @@ def get_drift_metrics_dataframe(region: str) -> pd.DataFrame:
     return df_out
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=6, show_spinner=False)
 def get_cached_drift_report(region: str) -> str:
     snap = load_snapshot(region)
     return build_html_drift_report(
@@ -688,6 +689,15 @@ elif active_nav == "Model Health":
         ),
         unsafe_allow_html=True,
     )
+
+    live_accuracy = active_snapshot.get("forecast_accuracy")
+    if isinstance(live_accuracy, dict) and live_accuracy.get("evaluated_points", 0) > 0:
+        st.markdown("### Live Forecast Accuracy (Trailing 7d)")
+        st.markdown(
+            "<div class='section-lead'>Out-of-sample evaluation across realized hours backfilled in <code>model_forecasts</code>.</div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(build_live_accuracy_cards_html(live_accuracy), unsafe_allow_html=True)
 
     st.markdown("### Feature Drift Breakdown")
     st.markdown(

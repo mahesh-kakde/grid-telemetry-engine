@@ -453,3 +453,47 @@ def test_server_health_caches_artifact_checksum_verification():
             assert client.get("/health").status_code == 200
             assert client.head("/health").status_code == 200
             assert spy_sha.call_count == first_calls
+
+
+def test_rest_api_all_india_custom_lookback_reconciles_and_proxy_ip(monkeypatch):
+    from src.api import main as api_main
+    from src.models.infer_and_detect import SUB_REGIONS
+
+    monkeypatch.delenv("API_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("GRID_API_KEY", raising=False)
+    api_main.rate_limiter.reset()
+    with api_main._LIVE_CACHE_LOCK:
+        api_main._LIVE_FORECAST_CACHE.clear()
+
+    with TestClient(api_main.app) as client:
+        sub_p50_by_reg = {}
+        for sub in SUB_REGIONS:
+            res_sub = client.post("/forecast", json={"region": sub, "lookback_hours": 240})
+            assert res_sub.status_code == 200
+            sub_p50_by_reg[sub] = [f["forecast_p50"] for f in res_sub.json()["forecasts"]]
+
+        res_ai = client.post("/forecast", json={"region": "ALL_INDIA", "lookback_hours": 240})
+        assert res_ai.status_code == 200
+        ai_fcs = res_ai.json()["forecasts"]
+        assert len(ai_fcs) == 72
+        for h in range(72):
+            expected_sum = sum(sub_p50_by_reg[sub][h] for sub in SUB_REGIONS)
+            assert abs(ai_fcs[h]["forecast_p50"] - expected_sum) <= 0.15
+
+        # rate limiter keys by verified edge ip rather than spoofable cf-connecting-ip alone
+        api_main.rate_limiter.reset()
+        monkeypatch.setenv("API_RATE_LIMIT_RPM", "1")
+        assert client.get(
+            "/regions",
+            headers={"CF-Connecting-IP": "1.2.3.4", "X-Forwarded-For": "9.9.9.9"},
+        ).status_code == 200
+        # spoofing a different CF-Connecting-IP without CF-Ray still shares the 9.9.9.9 bucket
+        assert client.get(
+            "/regions",
+            headers={"CF-Connecting-IP": "5.6.7.8", "X-Forwarded-For": "9.9.9.9"},
+        ).status_code == 429
+        # genuine Cloudflare edge request (with CF-Ray) isolates distinct CF-Connecting-IP
+        assert client.get(
+            "/regions",
+            headers={"CF-Ray": "abc123", "CF-Connecting-IP": "5.6.7.8", "X-Forwarded-For": "9.9.9.9"},
+        ).status_code == 200

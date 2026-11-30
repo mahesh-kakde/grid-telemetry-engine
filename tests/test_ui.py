@@ -352,3 +352,44 @@ def test_streamlit_anomaly_check_surfaces_live_db_fallback_notice(monkeypatch):
     rendered = "\n".join(el.value for el in at.markdown)
     assert "Live DB Fallback:" in rendered
     st.cache_data.clear()
+
+
+def test_model_health_renders_live_forecast_accuracy_cards(monkeypatch):
+    import streamlit as st
+    from src.models.precompute import load_precomputed_data
+    from src.ui.components import build_live_accuracy_cards_html
+
+    acc_html = build_live_accuracy_cards_html({
+        "window_days": 7,
+        "evaluated_points": 48,
+        "mae_mw": 412.6,
+        "mape_pct": 0.84,
+        "interval_coverage_pct": 91.7,
+    })
+    assert "412.6 MW" in acc_html
+    assert "0.84%" in acc_html
+    assert "91.7%" in acc_html
+    assert "48 backfilled forecast hours" in acc_html
+
+    snap = load_precomputed_data("ALL_INDIA", prefer_supabase=False)
+    snap["forecast_accuracy"] = {
+        "window_days": 7,
+        "evaluated_points": 48,
+        "mae_mw": 412.6,
+        "mape_pct": 0.84,
+        "interval_coverage_pct": 91.7,
+    }
+    st.cache_data.clear()
+    monkeypatch.setattr(
+        "src.models.precompute.load_all_snapshots_from_supabase",
+        lambda regions=None, db_url=None: {"ALL_INDIA": snap},
+    )
+
+    at = AppTest.from_file(APP_PATH, default_timeout=30)
+    at.run()
+    at.segmented_control(key="nav_control").set_value("Model Health").run()
+    assert not at.exception
+    rendered = "\n".join(el.value for el in at.markdown)
+    assert "Live Forecast Accuracy (Trailing 7d)" in rendered
+    assert "412.6 MW" in rendered
+    st.cache_data.clear()

@@ -27,11 +27,13 @@ from src.models.load_artifacts import (
     validate_artifacts_presence,
 )
 from src.models.infer_and_detect import (
+    SUB_REGIONS,
     fetch_weather_forecast_map,
     generate_72h_multi_step_forecast,
     predict_quantiles,
     detect_structural_anomalies_detailed,
     fetch_live_or_baseline_history,
+    reconcile_all_india_forecasts,
     MODEL_VERSION,
 )
 from src.models.explainers import AnomalySHAPExplainer
@@ -273,11 +275,23 @@ app.add_middleware(
 )
 
 
+def _resolve_client_ip(request: Request) -> str:
+    # trust cf-connecting-ip only when cloudflare ray header is present; otherwise prefer rightmost xff or client.host
+    if request.headers.get("cf-ray") and request.headers.get("cf-connecting-ip"):
+        return request.headers["cf-connecting-ip"].strip()
+    xff = request.headers.get("x-forwarded-for", "").strip()
+    if xff:
+        parts = [p.strip() for p in xff.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
+    return request.client.host if request.client else "unknown"
+
+
 @app.middleware("http")
 async def security_and_rate_limit_middleware(request: Request, call_next):
     path = request.url.path
     if request.method != "OPTIONS" and path not in RATE_EXEMPT_PATHS:
-        client_host = request.client.host if request.client else "unknown"
+        client_host = _resolve_client_ip(request)
         is_compute = path in COMPUTE_RATE_PATHS
         bucket = "compute" if is_compute else "general"
         limit = (
@@ -311,7 +325,7 @@ def _sanitize_validation_value(val: Any) -> Any:
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
         content={"detail": _sanitize_validation_value(exc.errors())},
     )
 
@@ -405,29 +419,35 @@ def generate_forecast(req: ForecastRequest) -> Dict[str, Any]:
     if bundle is None:
         raise HTTPException(status_code=503, detail="model bundle not initialized")
 
+    def _run_region_forecast(target_region: str) -> List[Dict[str, Any]]:
+        df_history, _ = fetch_live_or_baseline_history(
+            target_region,
+            lookback_hours=effective_lookback,
+            bundle=bundle,
+        )
+        wx_map = (
+            fetch_weather_forecast_map(target_region, forecast_days=4)
+            if os.environ.get("SUPABASE_DB_URL")
+            else None
+        )
+        return generate_72h_multi_step_forecast(
+            df_history,
+            target_region,
+            bundle,
+            widened=widened,
+            weather_forecast_map=wx_map,
+        )
+
     with _inference_slot():
         # re-check cache inside slot in case a concurrent caller populated it while waiting
         cached_payload = _get_cached_live_forecast(cache_key)
         if cached_payload is not None:
             return cached_payload
 
-        df_history, _ = fetch_live_or_baseline_history(
-            req.region,
-            lookback_hours=effective_lookback,
-            bundle=bundle,
-        )
-        wx_map = (
-            fetch_weather_forecast_map(req.region, forecast_days=4)
-            if os.environ.get("SUPABASE_DB_URL")
-            else None
-        )
-        forecast_records = generate_72h_multi_step_forecast(
-            df_history,
-            req.region,
-            bundle,
-            widened=widened,
-            weather_forecast_map=wx_map,
-        )
+        forecast_records = _run_region_forecast(req.region)
+        if req.region == "ALL_INDIA":
+            regional_forecasts = {sub: _run_region_forecast(sub) for sub in SUB_REGIONS}
+            forecast_records = reconcile_all_india_forecasts(forecast_records, regional_forecasts)
 
     serialized_forecasts = [
         {
