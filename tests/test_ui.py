@@ -111,6 +111,7 @@ def test_streamlit_app_renders_and_handles_region_and_shock():
     assert "GitHub Actions Cron Jitter &amp; 60-Day Pause" in nerds_text
     assert "Core Decision & Calibration Formulas" in nerds_text
     assert "System Stack Summary" in nerds_text
+    assert "·" not in nerds_text
     assert "<table class='stack-table'" in nerds_text
     assert "Orchestration &amp; Keep-Alive" in nerds_text
     assert "https://github.com/mahesh-kakde/grid-telemetry-engine/blob/main/README.md" in nerds_text

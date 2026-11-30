@@ -56,12 +56,6 @@ class AnomalySHAPExplainer:
         iso_model = self.bundle.isolation_forests[region]
         return shap.TreeExplainer(iso_model)
 
-    def _initialize_tree_explainers(self) -> None:
-        # eagerly warm up explainers across all regions when explicitly requested
-        for region in REGIONS:
-            _ = self.explainers[region]
-            _ = self.anomaly_explainers[region]
-
     def get_explainer(self, region: str) -> shap.TreeExplainer:
         # returns or lazily creates treeexplainer for specified region
         return self.explainers[region]

@@ -278,32 +278,32 @@ def build_nerds_overview_kpis_html() -> str:
 def build_architecture_grid_html() -> str:
     steps = [
         (
-            "01 · Reliable Wakeup",
+            "1. Reliable Wakeup",
             "Cloudflare Worker → GitHub Actions",
             "Every 6 hours (15 */6 * * *), a Cloudflare Worker triggers workflow_dispatch directly, avoiding GitHub cron queue drift and 60-day inactivity pauses.",
         ),
         (
-            "02 · Weather & Calibrated Load",
+            "2. Weather & Calibrated Load",
             "Open-Meteo + POSOCO Scale",
             "Fetches hourly temperature, humidity, solar radiation, and wind across 6 regional hubs to drive a POSOCO-calibrated IST demand stream with gap repair.",
         ),
         (
-            "03 · Causal Features",
+            "3. Causal Features",
             "Polars 1h Alignment",
             "Resamples observations onto strict 1-hour steps in Asia/Kolkata, adds Indian holiday flags and diurnal harmonics, and shifts rolling stats cleanly backward.",
         ),
         (
-            "04 · Forecast & Accuracy Log",
+            "4. Forecast & Accuracy Log",
             "72h Conformal Quantiles",
             "Projects recursive 72h p10/p50/p90 curves reconciled so All India equals the sum of the 5 regions, and scores past horizons in model_forecasts.",
         ),
         (
-            "05 · Anomaly & Drift Audit",
+            "5. Anomaly & Drift Audit",
             "TreeSHAP & Adaptive Bands",
             "Raises alerts only when Isolation Forest and 1.5×IQR bounds agree, computes SHAP drivers, and widens bands to 90% CQR when seasonal drift passes 30%.",
         ),
         (
-            "06 · Publish, Prune & Serve",
+            "6. Publish, Prune & Serve",
             "Supabase → Render + UptimeRobot",
             "Publishes 6 snapshots and drift HTML, prunes data older than 90 days, and serves users via read-only grid_reader while UptimeRobot probes /health?deep=true.",
         ),

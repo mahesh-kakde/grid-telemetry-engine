@@ -173,19 +173,20 @@ def fetch_live_forecast_accuracy_from_db(
           AND region = ANY(%s)
         GROUP BY region;
     """
+    resolved_window_days = max(1, int(window_days))
     conn = None
     try:
         conn = psycopg2.connect(target_db, connect_timeout=5)
         metrics: Dict[str, Dict[str, Any]] = {}
         with conn.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout = 5000;")
-            cur.execute(sql, (int(window_days), target_regions))
+            cur.execute(sql, (resolved_window_days, target_regions))
             for reg_code, eval_count, mae_mw, mape_pct, coverage_pct in cur.fetchall():
                 n_eval = int(eval_count or 0)
                 if n_eval <= 0:
                     continue
                 metrics[str(reg_code)] = {
-                    "window_days": int(window_days),
+                    "window_days": resolved_window_days,
                     "evaluated_points": n_eval,
                     "mae_mw": round(float(mae_mw or 0.0), 1),
                     "mape_pct": round(float(mape_pct or 0.0), 2),
@@ -279,7 +280,6 @@ def precompute_region(
     region: str,
     bundle: Any,
     explainer: Any,
-    feature_cols: Optional[List[str]] = None,
     db_url: Optional[str] = None,
     use_live_weather: Optional[bool] = None,
     include_operational: bool = False,
@@ -303,7 +303,8 @@ def precompute_region(
     target_db = db_url or os.environ.get("SUPABASE_DB_URL")
     live_weather_enabled = bool(target_db) if use_live_weather is None else bool(use_live_weather)
 
-    ref_df = load_reference_baseline(region).copy()
+    ref_baselines = getattr(bundle, "reference_baselines", None)
+    ref_df = (ref_baselines[region] if ref_baselines is not None else load_reference_baseline(region)).copy()
     df_history, source_tag = fetch_live_or_baseline_history(
         region=region,
         lookback_hours=360,
@@ -507,7 +508,7 @@ def precompute_all(
     reports_dir: Optional[str] = None,
 ) -> Dict[str, str]:
     # executes batch precomputations across all designated regions (and optional operational persistence)
-    from src.models.load_artifacts import ModelArtifactsBundle, load_feature_columns
+    from src.models.load_artifacts import ModelArtifactsBundle
     from src.models.explainers import AnomalySHAPExplainer, persist_anomaly_events_to_supabase
     from src.models.infer_and_detect import (
         SUB_REGIONS,
@@ -523,7 +524,6 @@ def precompute_all(
     logger.info("warming up model artifacts bundle and shap explainer for batch precomputation...")
     bundle = ModelArtifactsBundle()
     explainer = AnomalySHAPExplainer(bundle)
-    feature_cols = load_feature_columns()
 
     saved_paths: Dict[str, str] = {}
     snapshots_by_region: Dict[str, Dict[str, Any]] = {}
@@ -535,7 +535,6 @@ def precompute_all(
             region,
             bundle,
             explainer,
-            feature_cols=feature_cols,
             db_url=target_db,
             use_live_weather=use_live_weather,
             include_operational=persist_operational,

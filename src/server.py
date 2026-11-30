@@ -196,6 +196,8 @@ _BOOT_STYLE = """<style id="telemetry-boot-style">
           background: rgba(29, 29, 31, 0.34);
           backdrop-filter: blur(4px);
           -webkit-backdrop-filter: blur(4px);
+          touch-action: none;
+          overscroll-behavior: contain;
         }
       }
       .gte-mobile-notice-card {
@@ -231,15 +233,13 @@ _BOOT_STYLE = """<style id="telemetry-boot-style">
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 30px;
-        height: 30px;
+        width: 28px;
+        height: 28px;
         flex-shrink: 0;
         border-radius: 50%;
         background: #f2f2f7;
         border: 1px solid #d2d2d7;
         color: #515154;
-        font-size: 18px;
-        line-height: 1;
         padding: 0;
         margin: 0;
         cursor: pointer;
@@ -266,7 +266,10 @@ _MOBILE_NOTICE_HTML = (
     '<div id="gte-mobile-notice-title" class="gte-mobile-notice-title">Best viewed on desktop or laptop</div>'
     '<p class="gte-mobile-notice-desc">Interactive charts and full data tables are tailored for larger screens. Close this notice to continue on mobile.</p>'
     '</div>'
-    '<button id="gte-mobile-notice-close" class="gte-mobile-notice-close" type="button" aria-label="Close notice">&times;</button>'
+    '<button id="gte-mobile-notice-close" class="gte-mobile-notice-close" type="button" aria-label="Close notice">'
+    '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" style="display:block" aria-hidden="true">'
+    '<path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'
+    '</svg></button>'
     '</div>'
     '</div>'
     '</div>'

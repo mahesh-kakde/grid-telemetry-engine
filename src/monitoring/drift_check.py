@@ -865,9 +865,6 @@ def generate_evidently_drift_report(
     return abs_output
 
 
-generate_drift_report = generate_evidently_drift_report
-
-
 def fetch_trailing_telemetry_window(
     db_url: Optional[str] = None,
     region: str = "ALL_INDIA",
