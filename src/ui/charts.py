@@ -238,7 +238,8 @@ def build_shap_figure(top_features: List[Dict[str, Any]], mode: str = "forecast"
         text=bar_text,
         textposition="auto",
         insidetextanchor="middle",
-        textfont=dict(size=10.5, color="#ffffff"),
+        insidetextfont=dict(size=10.5, color="#ffffff"),
+        outsidetextfont=dict(size=10.5, color="#1d1d1f"),
         hovertemplate=hover_tpl,
         cliponaxis=False,
     ))
@@ -246,7 +247,7 @@ def build_shap_figure(top_features: List[Dict[str, Any]], mode: str = "forecast"
         template="plotly_white",
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="#ffffff",
-        margin=dict(l=126, r=32, t=22, b=54),
+        margin=dict(l=126, r=44, t=22, b=54),
         hovermode="closest",
         hoverlabel=_HOVER_LABEL_STYLE,
         xaxis=dict(

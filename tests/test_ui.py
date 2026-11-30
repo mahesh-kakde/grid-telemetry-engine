@@ -315,3 +315,20 @@ def test_sentinel_gates_html_reflects_isolation_outlier_without_residual_breach(
     legacy_outlier_html = build_sentinel_gates_html({**base_payload, "anomaly_score": -0.575})
     assert "status-warn" in legacy_outlier_html
     assert ">Outlier<" in legacy_outlier_html
+
+
+def test_shap_figure_uses_readable_inside_and_outside_bar_text_colors():
+    from src.ui.charts import build_shap_figure
+
+    drivers = [
+        {"feature": "demand_mw", "shap_value": 1.25},
+        {"feature": "demand_delta_1h", "shap_value": 0.42},
+        {"feature": "temperature_2m", "shap_value": -0.02},
+    ]
+    for mode in ("anomaly", "forecast"):
+        fig = build_shap_figure(drivers, mode=mode)
+        bar = fig.data[0]
+        assert bar.textposition == "auto"
+        assert bar.insidetextfont.color == "#ffffff"
+        assert bar.outsidetextfont.color == "#1d1d1f"
+        assert bar.textfont.color is None
