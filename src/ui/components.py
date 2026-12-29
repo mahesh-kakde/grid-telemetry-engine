@@ -262,7 +262,7 @@ def build_nerds_overview_kpis_html() -> str:
         ("Coverage", "6 Grids", "All India national load reconciled over 5 regions"),
         ("Forecast Engine", "18 Boosters", "LightGBM p10 / p50 / p90 with conformal intervals"),
         ("Fault Sentinel", "Dual-Trigger", "Isolation Forest + 1.5×IQR consensus gate"),
-        ("Cloud Budget", "&#36;0 / Month", "Cloudflare Worker, GitHub Actions, Supabase & Render"),
+        ("Cloud Budget", "&#8377;0 / Month", "Cloudflare Worker, GitHub Actions, Supabase & Render"),
     )
     cards = "".join(
         "<div class='kpi-card'>"
@@ -441,7 +441,7 @@ def build_implementation_details_html() -> str:
         (
             "512 MB RAM Budget in a Single Container",
             "Running multi-step 72h LightGBM rollouts and TreeSHAP across all 6 regions on every page view exceeds Render Free's 512 MB memory and 0.1 CPU allocation.",
-            "Batch runs precompute JSON snapshots and drift reports in advance; the FastAPI + Streamlit process performs a single batched snapshot query into bounded caches and enforces a 2-region LRU cap on live overrides.",
+            "Batch runs precompute JSON snapshots and drift reports in advance; the Starlette + Streamlit process performs a single batched snapshot query into bounded caches and enforces a 2-region LRU cap on live overrides.",
         ),
         (
             "IPv4 Runners vs. Supabase Connection Limits",
@@ -494,8 +494,8 @@ def build_stack_summary_html() -> str:
         ),
         (
             "Web Serving & Edge DNS",
-            "FastAPI, Streamlit, Docker, Render, Cloudflare DNS",
-            "Precomputed DB snapshot serving, REST API, CSP security headers & bounded single-container RAM",
+            "Starlette, Streamlit, FastAPI (optional), Docker, Render, Cloudflare DNS",
+            "Precomputed DB snapshot serving, optional REST API, CSP security headers & bounded single-container RAM",
         ),
     )
     body_rows = "".join(

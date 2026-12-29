@@ -756,7 +756,7 @@ else:
     st.markdown(
         "<div class='section-lead'>"
         "How a 6-grid probabilistic load forecasting, anomaly detection, and drift monitoring engine runs end-to-end "
-        "on &#36;0 cloud infrastructure — separating heavy 6-hour ML batches from fast, low-memory live serving."
+        "on &#8377;0 cloud infrastructure — separating heavy 6-hour ML batches from fast, low-memory live serving."
         "</div>",
         unsafe_allow_html=True,
     )
