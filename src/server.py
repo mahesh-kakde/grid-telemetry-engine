@@ -69,18 +69,186 @@ SECURITY_HEADERS: Sequence[tuple[bytes, bytes]] = (
     (
         b"content-security-policy",
         b"default-src 'self'; "
-        b"script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+        b"script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.clarity.ms; "
         b"style-src 'self' 'unsafe-inline'; "
-        b"img-src 'self' data: blob:; "
+        b"img-src 'self' data: blob: https://*.clarity.ms https://c.bing.com; "
         b"font-src 'self' data:; "
-        b"connect-src 'self' ws: wss:; "
+        b"connect-src 'self' ws: wss: https://*.clarity.ms; "
         b"frame-ancestors 'self'; "
         b"base-uri 'self'; "
         b"object-src 'none'",
     ),
 )
 
-NOT_FOUND_HTML = render_not_found_html(favicon_href="/favicon.png")
+_CONSENT_STYLE = """<style id="gte-consent-style">
+      #gte-consent-bar[hidden] {
+        display: none !important;
+      }
+      #gte-consent-bar {
+        position: fixed;
+        inset-inline: 0;
+        bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+        z-index: 999998;
+        margin-inline: auto;
+        width: fit-content;
+        max-width: calc(100% - 24px);
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 16px;
+        padding: 8px 8px 8px 18px;
+        border: 1px solid rgba(29, 29, 31, 0.09);
+        border-radius: 20px;
+        background: rgba(255, 255, 255, 0.9);
+        box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.16), 0 4px 12px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+        -webkit-backdrop-filter: saturate(180%) blur(18px);
+        backdrop-filter: saturate(180%) blur(18px);
+        box-sizing: border-box;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+        opacity: 0;
+        transform: translateY(calc(100% + 24px));
+        pointer-events: none;
+        transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #gte-consent-bar.is-visible {
+        opacity: 1;
+        transform: translateY(0);
+        pointer-events: auto;
+      }
+      .gte-consent-copy {
+        margin: 0;
+        font-size: 13.5px;
+        line-height: 1.4;
+        color: #515154;
+      }
+      .gte-consent-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .gte-consent-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 36px;
+        padding: 7px 15px;
+        border-radius: 12px;
+        font-family: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.2;
+        white-space: nowrap;
+        cursor: pointer;
+        appearance: none;
+        -webkit-appearance: none;
+        -webkit-tap-highlight-color: transparent;
+        transition: background-color 150ms ease, border-color 150ms ease, transform 80ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .gte-consent-btn:active {
+        transform: scale(0.975);
+      }
+      .gte-consent-btn:focus-visible {
+        outline: 2px solid #0066cc;
+        outline-offset: 2px;
+        border-radius: 12px;
+      }
+      .gte-consent-decline {
+        background: #f2f2f7;
+        border: 1px solid #d2d2d7;
+        color: #1d1d1f;
+      }
+      .gte-consent-decline:hover {
+        background: #e5e5ea;
+      }
+      .gte-consent-accept {
+        background: #0066cc;
+        border: 1px solid #0066cc;
+        color: #ffffff;
+      }
+      .gte-consent-accept:hover {
+        background: #0055b3;
+        border-color: #0055b3;
+      }
+      @media (max-width: 639px) {
+        #gte-consent-bar {
+          bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+          width: min(390px, calc(100% - 24px));
+          flex-direction: column;
+          align-items: stretch;
+          gap: 10px;
+          padding: 14px 10px 10px;
+          border-radius: 22px;
+        }
+        .gte-consent-copy {
+          padding-inline: 4px;
+        }
+        .gte-consent-actions .gte-consent-btn {
+          flex: 1 1 0;
+          min-height: 40px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #gte-consent-bar {
+          transform: none;
+          transition: none;
+        }
+      }
+      @media print {
+        #gte-consent-bar {
+          display: none !important;
+        }
+      }
+    </style>"""
+
+_CONSENT_HTML = (
+    '<aside id="gte-consent-bar" role="region" aria-label="Cookie consent" hidden>'
+    '<p class="gte-consent-copy">This site uses analytics cookies to understand traffic.</p>'
+    '<div class="gte-consent-actions">'
+    '<button type="button" class="gte-consent-btn gte-consent-decline" data-consent-action="denied">Decline</button>'
+    '<button type="button" class="gte-consent-btn gte-consent-accept" data-consent-action="granted">Accept</button>'
+    '</div>'
+    '</aside>'
+    '<script>'
+    '(function(){'
+    'var id="100phhppsqj",ck="mk_analytics_consent",h=location.hostname;'
+    'var prod=h==="maheshkakde.com"||h.endsWith(".maheshkakde.com");'
+    'function rd(){var m=document.cookie.match(new RegExp("(?:^|;\\\\s*)"+ck+"=(granted|denied)(?:;|$)"));return m?m[1]:null;}'
+    'function wr(v){var d=prod?"; Domain=.maheshkakde.com; Secure":(location.protocol==="https:"?"; Secure":"");'
+    'document.cookie=ck+"="+v+"; Path=/; Max-Age=31536000; SameSite=Lax"+d;}'
+    'function cl(v){if(!prod)return;'
+    'if(typeof window.clarity!=="function"){var f=function(){(f.q=f.q||[]).push(arguments);};f.q=[];window.clarity=f;}'
+    'window.clarity("consentv2",{ad_Storage:"denied",analytics_Storage:v});'
+    'var s="https://www.clarity.ms/tag/"+id;'
+    'if(!document.querySelector(\'script[src="\'+s+\'"]\')){var t=document.createElement("script");t.async=1;t.src=s;document.head.appendChild(t);}}'
+    'var sv=rd();cl(sv||"denied");'
+    'var b=document.getElementById("gte-consent-bar");if(!b)return;'
+    'var rm=function(){return window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;};'
+    'var c=false;'
+    'function hd(){if(c)return;c=true;if(rm()){b.hidden=true;return;}'
+    'var dn=false;function ed(){if(!dn){dn=true;b.hidden=true;}}'
+    'b.addEventListener("transitionend",function(e){if(e.target===b&&e.propertyName==="transform")ed();});'
+    'setTimeout(ed,400);b.classList.remove("is-visible");}'
+    'if(!sv){b.hidden=false;if(rm()){b.classList.add("is-visible");}else{'
+    'requestAnimationFrame(function(){requestAnimationFrame(function(){if(!c)b.classList.add("is-visible");});});}}'
+    'b.addEventListener("click",function(e){var t=e.target&&e.target.closest?e.target.closest("[data-consent-action]"):null;'
+    'if(!t)return;var v=t.getAttribute("data-consent-action");if(v!=="granted"&&v!=="denied")return;'
+    'wr(v);hd();cl(v);});'
+    '})();'
+    '</script>'
+)
+
+
+def _inject_analytics_consent(html_text: str) -> str:
+    # inject clarity consentv2 loader and shared cookie popup into served html pages
+    if "</head>" in html_text and 'id="gte-consent-style"' not in html_text:
+        html_text = html_text.replace("</head>", f"    {_CONSENT_STYLE}\n  </head>", 1)
+    if "</body>" in html_text and 'id="gte-consent-bar"' not in html_text:
+        html_text = html_text.replace("</body>", f"    {_CONSENT_HTML}\n  </body>", 1)
+    return html_text
+
+
+NOT_FOUND_HTML = _inject_analytics_consent(render_not_found_html(favicon_href="/favicon.png"))
 
 
 _BOOT_STYLE = """<style id="telemetry-boot-style">
@@ -324,6 +492,7 @@ def _inject_seo_head(html_bytes: bytes) -> bytes:
         html_text = html_text.replace('<div id="root"></div>', _BOOT_ROOT_HTML, 1)
     if "</body>" in html_text and 'id="gte-mobile-notice"' not in html_text:
         html_text = html_text.replace("</body>", f"    {_MOBILE_NOTICE_HTML}\n  </body>", 1)
+    html_text = _inject_analytics_consent(html_text)
     # route bundled static assets through a fresh versioned namespace so old immutable cdn edges cannot poison js imports
     html_text = html_text.replace('"./static/', '"./assets-v2/static/')
     html_text = html_text.replace("'./static/", "'./assets-v2/static/")
@@ -585,7 +754,7 @@ async def drift_report_html(request: Request):
             html_content = await run_in_threadpool(_fetch_drift_report_from_db, region, db_url)
             if html_content:
                 return HTMLResponse(
-                    content=html_content,
+                    content=_inject_analytics_consent(html_content),
                     media_type="text/html",
                     headers={
                         "X-Snapshot-Source": "supabase_live",
@@ -604,10 +773,14 @@ async def drift_report_html(request: Request):
         if region == "ALL_INDIA"
         else os.path.join(STATIC_DIR, "reports", f"drift_report_{region}.html")
     )
-    if os.path.exists(regional_report_path):
-        return FileResponse(regional_report_path, media_type="text/html", headers=fallback_headers)
-    if os.path.exists(DRIFT_REPORT_PATH):
-        return FileResponse(DRIFT_REPORT_PATH, media_type="text/html", headers=fallback_headers)
+    for report_path in (regional_report_path, DRIFT_REPORT_PATH):
+        if os.path.exists(report_path):
+            with open(report_path, "r", encoding="utf-8") as f:
+                return HTMLResponse(
+                    content=_inject_analytics_consent(f.read()),
+                    media_type="text/html",
+                    headers=fallback_headers,
+                )
     return HTMLResponse(content=NOT_FOUND_HTML, status_code=404)
 
 

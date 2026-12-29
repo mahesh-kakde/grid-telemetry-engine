@@ -99,8 +99,12 @@ def test_asgi_server_security_headers_routes_and_404(monkeypatch):
                 assert res_html.headers.get("x-frame-options") == "SAMEORIGIN"
                 assert "max-age=" in res_html.headers.get("strict-transport-security", "")
                 assert "frame-ancestors 'self'" in res_html.headers.get("content-security-policy", "")
+                assert "https://*.clarity.ms" in res_html.headers.get("content-security-policy", "")
+                assert "https://c.bing.com" in res_html.headers.get("content-security-policy", "")
                 assert '<meta name="description"' in res_html.text
                 assert 'id="gte-mobile-notice"' in res_html.text
+                assert 'id="gte-consent-bar"' in res_html.text
+                assert "100phhppsqj" in res_html.text
                 assert "Best viewed on desktop or laptop" in res_html.text
                 assert 'id="gte-mobile-notice-close"' in res_html.text
                 assert "./assets-v2/static/js/" in res_html.text
@@ -139,6 +143,7 @@ def test_asgi_server_security_headers_routes_and_404(monkeypatch):
         res_report = client.get("/reports/drift_report.html")
         assert res_report.status_code == 200
         assert "Statistical Drift Diagnostic Report" in res_report.text
+        assert 'id="gte-consent-bar"' in res_report.text
         assert res_report.headers.get("x-snapshot-source") == "static_fallback"
         assert "no-store" in res_report.headers.get("cache-control", "")
 
@@ -156,6 +161,7 @@ def test_asgi_server_security_headers_routes_and_404(monkeypatch):
         assert "Error 404" not in res_404.text
         assert ">Home</a>" in res_404.text
         assert "Return to Dashboard" not in res_404.text
+        assert 'id="gte-consent-bar"' in res_404.text
         assert "<main" in res_404.text
         assert "<h1" in res_404.text
 
